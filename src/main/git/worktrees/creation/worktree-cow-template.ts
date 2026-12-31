@@ -38,7 +38,10 @@ import {
   scheduleCowTemplateIdleEviction,
   type CowTemplateEntry
 } from './worktree-cow-template-registry'
-import { addLockedWorktreePreparation } from './worktree-preparation-add'
+import {
+  addLockedWorktreePreparation,
+  WORKTREE_PREPARATION_NO_HOOKS_ARGS
+} from './worktree-preparation-add'
 import { verifyWorktreePreparationLockAtPath } from './worktree-preparation-lock'
 import { WorktreePreparationOperation } from './worktree-preparation-operation'
 
@@ -185,6 +188,7 @@ export function ensureCowTemplateForRepo(
             // Match `git worktree add`, which always invokes `reset --hard --no-recurse-submodules`.
             await gitExecFileAsync(
               [
+                ...WORKTREE_PREPARATION_NO_HOOKS_ARGS,
                 ...TEMPLATE_CLEAN_INDEX_GIT_ARGS,
                 ...workers,
                 'reset',
