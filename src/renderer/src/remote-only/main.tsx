@@ -1,17 +1,20 @@
 import '../assets/renderer.css'
-import { useReducer, useState } from 'react'
+import { lazy, Suspense, useReducer, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Server, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import WebConnect from '../web/pairing/WebConnect'
 import { initWebDeviceKeySupport } from '../web/runtime/security/web-device-key-support'
 import { RemoteHosts } from './remote-hosts'
-import { HostSessions } from './HostSessions'
 import type { WebRuntimeClient } from '../web/runtime/client/web-runtime-client'
 import type { RuntimeHostStatusSnapshot } from '#shared/remote-runtime/host-status/runtime-host-status'
 import { verifyRemotePairingRuntimeStatus } from '#shared/remote-runtime/pairing/remote-pairing-verification'
 
 type Selection = { id: string; client: WebRuntimeClient }
+
+const WebConnect = lazy(() => import('../web/pairing/WebConnect'))
+const HostSessions = lazy(() =>
+  import('./HostSessions').then(({ HostSessions }) => ({ default: HostSessions }))
+)
 
 function RemoteHome(): React.JSX.Element {
   const [, refresh] = useReducer((n: number) => n + 1, 0)
@@ -197,7 +200,13 @@ function RemoteHome(): React.JSX.Element {
 
 const root = createRoot(document.getElementById('root')!)
 void initWebDeviceKeySupport()
-  .then(() => root.render(<RemoteHome />))
+  .then(() =>
+    root.render(
+      <Suspense fallback={<p role="status">Loading…</p>}>
+        <RemoteHome />
+      </Suspense>
+    )
+  )
   .catch(() => {
     root.render(<p role="alert">Could not initialize pairing storage. Restart Orca Remote.</p>)
   })

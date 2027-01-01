@@ -17,11 +17,35 @@ type Page =
 type Row = { id: string; title: string; detail?: string | null; open?: Page }
 type Content = { rows: Row[]; truncated?: boolean; send?: (text: string) => Promise<void> }
 
-async function readPage(session: RemoteSession, page: Page): Promise<Content> {
+const rowsPerPage = 100
+const terminalLines = 120
+const terminalCharacters = 64 * 1024
+
+function terminalSnapshot(tail: string[]): { text: string; truncated: boolean } {
+  const lines: string[] = []
+  let remaining = terminalCharacters
+  for (let i = tail.length - 1; i >= 0 && lines.length < terminalLines; i--) {
+    const line = tail[i]
+    if (remaining < 0) {
+      break
+    }
+    if (line.length > remaining) {
+      // Copy the suffix so a single oversized line cannot keep the whole string alive.
+      const suffix = line.slice(line.length - remaining).replace(/^[\uDC00-\uDFFF]/, '')
+      lines.push(structuredClone(suffix))
+      return { text: lines.toReversed().join('\n'), truncated: true }
+    }
+    lines.push(line)
+    remaining -= line.length + 1
+  }
+  return { text: lines.toReversed().join('\n'), truncated: lines.length < tail.length }
+}
+
+async function readPage(session: RemoteSession, page: Page, signal: AbortSignal): Promise<Content> {
   const { call } = session
   switch (page.kind) {
     case 'Bots': {
-      const { bots } = await call('bots.list', undefined)
+      const { bots } = await call('bots.list', undefined, signal)
       return {
         rows: bots.map(({ id, name }) => ({
           id,
@@ -31,7 +55,11 @@ async function readPage(session: RemoteSession, page: Page): Promise<Content> {
       }
     }
     case 'Chats': {
-      const { chats } = await call('bots.chats', { botId: page.botId, excludeWorkers: true })
+      const { chats } = await call(
+        'bots.chats',
+        { botId: page.botId, excludeWorkers: true },
+        signal
+      )
       return {
         rows: chats.map((chat) => {
           const title = chat.title || (chat.home ? 'Home chat' : 'Untitled chat')
@@ -45,7 +73,7 @@ async function readPage(session: RemoteSession, page: Page): Promise<Content> {
       }
     }
     case 'Tasks': {
-      const result = await call('bots.items.owner.list', { botId: page.botId })
+      const result = await call('bots.items.owner.list', { botId: page.botId }, signal)
       return {
         rows: result.items.map((item) => ({
           id: item.uid,
@@ -59,11 +87,15 @@ async function readPage(session: RemoteSession, page: Page): Promise<Content> {
       }
     }
     case 'Chat': {
-      const { page: history } = await call('agentSession.history', {
-        sessionId: page.sessionId,
-        direction: 'tail',
-        limit: 60
-      })
+      const { page: history } = await call(
+        'agentSession.history',
+        {
+          sessionId: page.sessionId,
+          direction: 'tail',
+          limit: 60
+        },
+        signal
+      )
       if (history.sessionId !== page.sessionId) {
         throw new Error('The selected chat changed.')
       }
@@ -84,7 +116,7 @@ async function readPage(session: RemoteSession, page: Page): Promise<Content> {
       }
     }
     case 'Workspaces': {
-      const result = await call('worktree.list', { limit: 100 })
+      const result = await call('worktree.list', { limit: 100 }, signal)
       return {
         rows: result.worktrees.map(({ id, displayName, git }) => ({
           id,
@@ -96,10 +128,14 @@ async function readPage(session: RemoteSession, page: Page): Promise<Content> {
       }
     }
     case 'Terminals': {
-      const result = await call('terminal.list', {
-        includeVisualLayouts: false,
-        includePreview: false
-      })
+      const result = await call(
+        'terminal.list',
+        {
+          includeVisualLayouts: false,
+          includePreview: false
+        },
+        signal
+      )
       return {
         rows: result.terminals
           .filter((term) => !page.workspaceId || term.worktreeId === page.workspaceId)
@@ -128,13 +164,14 @@ async function readPage(session: RemoteSession, page: Page): Promise<Content> {
     }
     case 'Terminal': {
       const target = { terminal: page.handle, expectedIncarnationId: page.incarnation }
-      const { terminal } = await call('terminal.read', { ...target, limit: 120 })
+      const { terminal } = await call('terminal.read', { ...target, limit: terminalLines }, signal)
       if (terminal.handle !== page.handle) {
         throw new Error('The selected terminal changed.')
       }
+      const snapshot = terminalSnapshot(terminal.tail)
       return {
-        rows: [{ id: page.handle, title: 'Recent output', detail: terminal.tail.join('\n') }],
-        truncated: terminal.truncated,
+        rows: [{ id: page.handle, title: 'Recent output', detail: snapshot.text }],
+        truncated: terminal.truncated || snapshot.truncated,
         send:
           page.writable && page.incarnation && terminal.status === 'running'
             ? async (text) => {
@@ -152,7 +189,7 @@ async function readPage(session: RemoteSession, page: Page): Promise<Content> {
       }
     }
     case 'Settings': {
-      const { settings } = await call('settings.get', undefined)
+      const { settings } = await call('settings.get', undefined, signal)
       return {
         rows: [
           { id: 'name', title: 'Host name', detail: settings.machineName || 'Not set' },
@@ -184,31 +221,31 @@ export function HostSessions({ client }: { client: WebRuntimeClient }): React.JS
   const [path, setPath] = useState<Page[]>([{ kind: 'Bots' }])
   const page = path.at(-1)!
   const [content, setContent] = useState<Content>()
+  const [offset, setOffset] = useState(0)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
 
   useEffect(() => {
-    let current = true
-    void readPage(session, page)
+    const controller = new AbortController()
+    void readPage(session, page, controller.signal)
       .then((result) => {
-        if (current) {
+        if (!controller.signal.aborted) {
           setContent(result)
         }
       })
       .catch((err: unknown) => {
-        if (current) {
+        if (!controller.signal.aborted) {
           setError(errorMessage(err))
         }
       })
-    return () => {
-      current = false
-    }
+    return () => controller.abort()
   }, [session, page, revision])
 
   function navigate(next: Page[]): void {
     setContent(undefined)
+    setOffset(0)
     setError('')
     if (next !== path) {
       setDraft('')
@@ -295,7 +332,31 @@ export function HostSessions({ client }: { client: WebRuntimeClient }): React.JS
           {error}
         </p>
       )}
-      <div className="scrollbar-sleek min-h-0 flex-1 overflow-auto">
+      {content && content.rows.length > rowsPerPage && (
+        <nav aria-label="Result pages" className="flex items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={offset === 0}
+            onClick={() => setOffset(offset - rowsPerPage)}
+          >
+            Previous
+          </Button>
+          <span className="text-xs text-muted-foreground">
+            {offset + 1}–{Math.min(offset + rowsPerPage, content.rows.length)} of{' '}
+            {content.rows.length}
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={offset + rowsPerPage >= content.rows.length}
+            onClick={() => setOffset(offset + rowsPerPage)}
+          >
+            Next
+          </Button>
+        </nav>
+      )}
+      <div key={offset} className="scrollbar-sleek min-h-0 flex-1 overflow-auto">
         {!content && !error && (
           <p role="status" className="text-muted-foreground">
             Loading…
@@ -309,7 +370,7 @@ export function HostSessions({ client }: { client: WebRuntimeClient }): React.JS
         {content?.rows.length === 0 && (
           <p className="text-muted-foreground">No entries on this host.</p>
         )}
-        {content?.rows.map(({ id, title, detail, open }) =>
+        {content?.rows.slice(offset, offset + rowsPerPage).map(({ id, title, detail, open }) =>
           open ? (
             <Button
               key={id}

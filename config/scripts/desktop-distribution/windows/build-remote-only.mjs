@@ -20,6 +20,23 @@ const root = resolve(import.meta.dirname, '../../../..')
 const output = join(root, 'out')
 const renderer = join(output, 'renderer')
 const entry = 'remote-only.html'
+// Chromium's native UI for the supported Orca locales, including regional variants.
+const electronLanguages = [
+  'de',
+  'en-GB',
+  'en-US',
+  'es',
+  'es-419',
+  'fr',
+  'ja',
+  'ko',
+  'pt-BR',
+  'pt-PT',
+  'ru',
+  'tr',
+  'zh-CN',
+  'zh-TW'
+]
 
 function stageClient(appDir) {
   const { version, author } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
@@ -38,6 +55,12 @@ function stageClient(appDir) {
 
   // Follow Vite's static and lazy imports without shipping the other desktop entry points.
   const manifest = JSON.parse(readFileSync(join(renderer, '.vite/manifest.json'), 'utf8'))
+  // The remote page uses inline English. Its protocol doesn't serve desktop JSON catalogs.
+  const desktopCatalogs = new Set(
+    Object.values(manifest)
+      .filter(({ src }) => /^src\/i18n\/locales\/[\w-]+\.json$/.test(src))
+      .map(({ file }) => file)
+  )
   const chunks = new Set([entry])
   const assets = new Set()
   for (const key of chunks) {
@@ -52,7 +75,9 @@ function stageClient(appDir) {
       if (!/^assets\/[\w.-]+\.[\w]+$/.test(file)) {
         throw new Error(`Invalid remote-only renderer asset: ${file}`)
       }
-      assets.add(file)
+      if (!desktopCatalogs.has(file)) {
+        assets.add(file)
+      }
     }
   }
   const target = join(appDir, 'renderer')
@@ -80,17 +105,23 @@ try {
         output: 'dist/remote-only-win'
       },
       publish: null,
+      electronLanguages,
       // npmRebuild: false still collects host dependencies from the workspace root.
       beforeBuild: async () => false,
       afterPack({ appOutDir }) {
         const archive = join(appOutDir, 'resources', 'app.asar')
         const packaged = listPackage(archive).map((path) => path.slice(1))
         deepStrictEqual(packaged.sort(), readdirSync(appDir, { recursive: true }).sort())
+        deepStrictEqual(
+          readdirSync(join(appOutDir, 'locales')).sort(),
+          electronLanguages.map((language) => `${language}.pak`).sort()
+        )
       },
       win: { signExecutable: false },
       nsis: {
         artifactName: 'orca-remote-windows-${version}-${arch}-setup.${ext}',
         differentialPackage: false,
+        packElevateHelper: false,
         runAfterFinish: false
       },
       async artifactBuildCompleted({ file, target }) {

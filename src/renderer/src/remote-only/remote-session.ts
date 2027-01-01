@@ -43,13 +43,15 @@ export function remoteSession(
   }
   async function call<M extends Method>(
     method: M,
-    params: RpcSendParams<M>
+    params: RpcSendParams<M>,
+    signal?: AbortSignal
   ): Promise<RpcResultByMethod[M]> {
     if (!methods.includes(method)) {
       throw new Error('Unavailable in remote-only mode.')
     }
     current()
     const response = await client.call(method, params, {
+      signal,
       beforeSend: current,
       totalTimeoutMs: 15_000
     })

@@ -17,6 +17,67 @@ Copy `dist/remote-only-win/orca-remote-windows-<version>-x64-setup.exe` to Windo
 
 The command rebuilds the workspace packages and Electron Vite outputs from the checkout. It packages `main/remote-only.js` directly with the remote page and its Vite dependencies. It checks the packaged ASAR against the staged files and verifies the installer archive. The app has a separate identity, profile and shortcuts. It omits the local runtime, desktop preload, host installation hooks and updater. Rebuild and reinstall to test another revision.
 
+## Windows x64 package audit (1.4.214)
+
+Compared with the installer from `8fcf7c91`. Sizes are bytes. The payload is the extracted NSIS 7z archive, before installation. Rows inside the payload overlap.
+
+| Component                        |                 Before |                  After |
+| -------------------------------- | ---------------------: | ---------------------: |
+| NSIS installer                   |            105,975,938 |             96,475,364 |
+| Embedded 7z                      |            105,384,472 |             95,883,887 |
+| Expanded payload                 | 398,532,137 (73 files) | 337,139,732 (31 files) |
+| Chromium locale packs            |        51,194,848 (55) |        10,213,288 (14) |
+| Updater elevation helper         |                107,520 |                      0 |
+| app.asar                         |             23,417,262 |              3,113,937 |
+| Desktop translation JSON in ASAR |        20,306,334 (10) |                      0 |
+| Initial renderer JavaScript      |              1,015,589 |                858,615 |
+
+The installer shrank by 9,500,574 bytes (8.96%). The remote page uses inline English and its protocol excludes JSON. The build identifies desktop catalogs by Vite source path. Chromium keeps native menu resources for Orca's supported languages and regional variants. Other system languages can fall back to English. The per-user test build has no updater. These packaging choices apply only to the dedicated Windows client.
+
+The largest retained files are `Orca Remote.exe` (250,944,000), `dxcompiler.dll` (25,784,320), `resources.pak` (13,225,363) and `icudtl.dat` (10,824,576). Keep the engine, GPU and software rendering libraries, Unicode data, licenses and shared UI assets, including the symbol font (1,177,916) for terminal glyphs and shared CSS (831,655). Both archives had zero host entry points, desktop preloads, installed dependency trees, source maps, tests, development docs or duplicate files by content. The desktop and web HTML entries were already excluded. Pairing and session panels now load on demand. Total JavaScript grows by 4,777 bytes with the additional chunks and paging controls.
+
+To audit a build, resolve 7-Zip with `node config/scripts/archives/seven-zip/resolve-7za-path.mjs` and use its `l -t7z -slt` and `x -t7z` commands on the installer. The outer NSIS container can produce a trailing-data warning. Inspect the extracted `resources/app.asar` with `@electron/asar`, compare the executable and ASAR with `win-unpacked`, and follow static imports from `remote-only.html` in `out/renderer/.vite/manifest.json` for startup JS. Include dynamic imports for the full graph.
+
+## Linux memory comparison
+
+One run per ASAR extracted from the Windows installers, in Electron 45.8.2 on Linux x64, with separate clean profiles and hidden 1120 × 760 renderers under Xvfb. The isolated test used `--no-sandbox` for the Linux harness only, Playwright CDP and two synthetic WebSocket hosts using the project's encrypted channel with a 75 ms response delay. No Windows installation or native Windows memory test was run.
+
+Each stage had six processes. Values are median MiB across three samples one second apart, starting 1.7 seconds after the view was ready. The harness summed `Rss` and `Pss` in `/proc/<pid>/smaps_rollup` for the exact executable. The PowerShell collector was independently checked against the Linux process count.
+
+| Stage                 | RSS before | RSS after | PSS before | PSS after |
+| --------------------- | ---------: | --------: | ---------: | --------: |
+| Idle                  |      610.5 |     604.8 |      283.5 |     286.7 |
+| Connected             |      631.3 |     632.6 |      306.8 |     310.0 |
+| Chats (1,200 rows)    |      650.1 |     634.8 |      324.9 |     311.7 |
+| Chat (60 items)       |      667.1 |     643.5 |      341.9 |     320.4 |
+| Workspaces (100 rows) |      637.5 |     644.7 |      311.5 |     321.7 |
+| Terminal              |      648.8 |     649.6 |      322.6 |     326.5 |
+| Switched              |      647.8 |     634.3 |      321.7 |     310.2 |
+| Disconnected          |      645.5 |     629.3 |      319.4 |     305.2 |
+
+The chat list dropped from 4,875 to 484 DOM elements. The terminal stress fixture returned 121 lines including a final marker. The rendered tail fell from 491,783 to 65,536 UTF-16 code units with the marker intact. The client still receives the RPC response before cropping it. The new run also exercised Next and Previous before opening the chat. Both runs had one live socket after switching and zero after disconnect. Some stages used more memory. Garbage collection, shared pages and the extra navigation affect these samples, so they do not establish a general memory reduction.
+
+## Measure the installed client
+
+Use 64-bit Windows PowerShell 5.1 or PowerShell 7. Install the build first and close Orca Remote. In the Start shortcut's properties, copy the target path to `Orca Remote.exe`. Run from the repository root and enter that path without quotes.
+
+```powershell
+$exe = Read-Host 'Full path to the installed Orca Remote.exe'
+$measure = '.\config\scripts\desktop-distribution\windows\measure-remote-only.ps1'
+& $measure -ExecutablePath $exe | Export-Csv -NoTypeInformation -Encoding UTF8 .\remote-memory.csv
+Import-Csv .\remote-memory.csv | Format-Table Stage, Sample, ProcessCount, WorkingSetBytes, PrivateBytes
+```
+
+The script only observes. Press Enter at each prompt after performing the action. Start closed, launch to the picker, connect to A, open the chat list and a chat, open Workspaces and a terminal, switch to B, then disconnect. Use two test hosts and the same data, window size, display scale and GPU settings across builds. Keep DevTools closed. To repeat a single stage with the client already in position, run
+
+```powershell
+& $measure -ExecutablePath $exe -Stage Disconnected -SettleSeconds 30 -Samples 5 -IntervalSeconds 2
+```
+
+- `InstalledBytes` sums file lengths in the install directory, including the uninstaller when present. It excludes the user profile and filesystem allocation overhead. The closed sample has no memory readings.
+- The default waits five seconds per running stage and takes three snapshots one second apart. Compare medians and process counts. Each row sums processes running the exact executable, including renderer, GPU and utility processes. Other installs and separate helper binaries are excluded. The CSV contains process IDs and measurements, with no command lines, pairing data or screen content.
+- Windows `PrivateBytes` measures private committed memory. `WorkingSetBytes` includes shared pages and can double count them across processes. For Linux checks use PowerShell 7.2 or later with a dedicated extracted Electron executable next to `resources/app.asar`. The script uses Linux RSS for the working set and reports proportional resident memory as `PssBytes` in place of Windows private bytes. Compare like metrics on the same platform.
+
 ## Ordinary desktop build
 
 Build from this checkout with the Node and pnpm versions in `package.json`. With the workspace dependencies installed, run the following commands from the repository root.
@@ -43,4 +104,4 @@ View remote bots, recent text chat and tasks, workspaces, terminal output and se
 
 When terminals have the same name, check the workspace path and choose the one marked **Writable**. Sending a line also sends Enter on that host. The client requires a running terminal with an incarnation ID. If the terminal exits, refreshing its output makes the view read only. After an interrupted send, check the remote session before resending.
 
-This first version shows bounded snapshots. It omits rich attachments, live streaming, task and settings edits, new workspaces and new processes. It has no local host, desktop preload, daemon, file picker, shell, browser, agent, model, tool or automation controls. The window reads bundled assets and its own pairing data. It does not scan projects or start a local Orca service.
+Lists display up to 100 rows per page. Use Previous and Next for the rest of the returned snapshot. Chat requests take the last 60 items. Terminal snapshots keep the newest 120 lines within 65,536 UTF-16 code units and indicate partial results. It omits rich attachments, live streaming, task and settings edits, new workspaces and new processes. It has no local host, desktop preload, daemon, file picker, shell, browser, agent, model, tool or automation controls. The window reads bundled assets and its own pairing data. It does not scan projects or start a local Orca service.
