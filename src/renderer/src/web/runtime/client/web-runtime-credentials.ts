@@ -2,6 +2,7 @@ import { readWebDeviceKeySupport } from '../security/web-device-key-support'
 import {
   createIndexedDbWebDeviceKeyStore,
   createMemoryWebDeviceKeyStore,
+  webDeviceKeyId,
   type WebDeviceKeyStore
 } from '../security/web-device-key-store'
 import {
@@ -14,6 +15,24 @@ import type { StoredWebRuntimeEnvironment } from '../../pairing/web-runtime-envi
 let keyStore: WebDeviceKeyStore | null = null
 const sources = new Map<string, WebRuntimeCredentialSource>()
 
+export async function forgetWebRuntimeCredential(
+  environment: StoredWebRuntimeEnvironment
+): Promise<void> {
+  const endpoint = environment.endpoints[0]
+  if (!endpoint) {
+    return
+  }
+  sources.delete(credentialKey(environment, endpoint.publicKeyB64))
+  if (!environment.sessionOnly) {
+    const store = keyStore ?? createIndexedDbWebDeviceKeyStore(indexedDB)
+    await store.remove(webDeviceKeyId(endpoint.publicKeyB64, environment.id))
+  }
+}
+
+function credentialKey(environment: StoredWebRuntimeEnvironment, publicKey?: string): string {
+  return `${environment.id}\0${environment.pairingRevision ?? environment.createdAt}\0${publicKey}`
+}
+
 /** Share credentials across primary/helper sockets; key by pairing revision so re-pair starts fresh. */
 export function webRuntimeCredentialFor(
   environment: StoredWebRuntimeEnvironment,
@@ -25,7 +44,7 @@ export function webRuntimeCredentialFor(
   const endpoint =
     environment.endpoints.find((entry) => entry.id === environment.preferredEndpointId) ??
     environment.endpoints[0]
-  const cacheKey = `${environment.id}\0${environment.pairingRevision ?? environment.createdAt}\0${endpoint?.publicKeyB64}`
+  const cacheKey = credentialKey(environment, endpoint?.publicKeyB64)
   const existing = sources.get(cacheKey)
   if (existing) {
     return existing

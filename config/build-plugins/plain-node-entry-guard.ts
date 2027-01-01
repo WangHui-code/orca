@@ -58,7 +58,7 @@ export const GUARDED_ENTRY_NAMES: readonly string[] = [
 const workerEntries = new Set<string>(WORKER_THREAD_ENTRY_NAMES)
 const cliEntries = new Set<string>(CLI_MAIN_ENTRY_NAMES)
 
-const ELECTRON_MAIN_ENTRY_NAMES = new Set(['index', 'electron-backend-entry'])
+const ELECTRON_MAIN_ENTRY_NAMES = new Set(['index', 'electron-backend-entry', 'remote-only'])
 
 // Pin guarded names to Rollup inputs in both directions so neither renames nor new worker entries silently escape the guard.
 function assertEntryNamesAreRollupInputs(input: NormalizedInputOptions['input']): void {
@@ -84,7 +84,7 @@ function assertEntryNamesAreRollupInputs(input: NormalizedInputOptions['input'])
       `[plain-node-entry-guard] rollup ${unguarded.length === 1 ? 'input' : 'inputs'} ` +
         `${unguarded.map((name) => `"${name}"`).join(', ')} ` +
         `${unguarded.length === 1 ? 'is' : 'are'} not registered in ` +
-        `PLAIN_NODE_ENTRY_NAMES or WORKER_THREAD_ENTRY_NAMES. Every non-index main-build entry ` +
+        `PLAIN_NODE_ENTRY_NAMES or WORKER_THREAD_ENTRY_NAMES. Every non-Electron main-build entry ` +
         `must be guarded so it stays isolated from Electron and main-startup/main-lazy chunks.`
     )
   }

@@ -1,3 +1,5 @@
+import { isRemoteOnlyEndpoint } from '#shared/remote-runtime/pairing/remote-only-endpoint'
+import { verifyRemotePairingRuntimeStatus } from '#shared/remote-runtime/pairing/remote-pairing-verification'
 import { pairedRuntimeConnectionFromOffer } from '../../../../shared/remote-runtime/pairing/paired-runtime-connection'
 import { cleanPastedPairingCode } from '#shared/remote-runtime/pairing/pasted-pairing-code'
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
@@ -29,6 +31,10 @@ type WebConnectProps = {
   /** The link points at a different server than the saved one; wait for the user to connect. */
   confirmReplacingSavedServer?: boolean
   canKeepSavedServer: boolean
+  remoteOnly?: {
+    save: (host: ReturnType<typeof createStoredWebRuntimeEnvironment>) => void
+    cancel: () => void
+  }
   onConnected: () => void
 }
 
@@ -46,10 +52,11 @@ export default function WebConnect({
   pairingLinkProblem,
   confirmReplacingSavedServer = false,
   canKeepSavedServer,
+  remoteOnly,
   onConnected
 }: WebConnectProps): React.JSX.Element {
   const t = useTranslate()
-  const existingEnvironment = readStoredWebRuntimeEnvironment()
+  const existingEnvironment = remoteOnly ? null : readStoredWebRuntimeEnvironment()
   const [name, setName] = useState(
     (!confirmReplacingSavedServer && existingEnvironment?.name) || 'Orca Server'
   )
@@ -84,6 +91,10 @@ export default function WebConnect({
           'This QR code grants limited (mobile) access. To use the full web app, open the browser access link from Settings → Runtime Environments → Share this Orca server → New Link.'
         )
       )
+      return
+    }
+    if (remoteOnly && !isRemoteOnlyEndpoint(parsedOffer.endpoint)) {
+      setError('A remote WebSocket address is required. Local connections are disabled.')
       return
     }
     if (isMixedContentWebSocket(parsedOffer.endpoint)) {
@@ -123,7 +134,15 @@ export default function WebConnect({
         )
         return
       }
-      saveStoredWebRuntimeEnvironment({
+      if (remoteOnly) {
+        const verified = verifyRemotePairingRuntimeStatus(response.result)
+        if (!verified.ok) {
+          setError(verified.message)
+          return
+        }
+      }
+      const save = remoteOnly?.save ?? saveStoredWebRuntimeEnvironment
+      save({
         ...environment,
         runtimeId: response._meta.runtimeId,
         lastUsedAt: Date.now()
@@ -205,6 +224,7 @@ export default function WebConnect({
           </Label>
           <Input
             id="web-runtime-pairing-code"
+            type={remoteOnly ? 'password' : 'text'}
             value={pairingCode}
             onChange={(event) => {
               setPairingCode(event.target.value)
@@ -252,7 +272,18 @@ export default function WebConnect({
         )}
 
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
-          {existingEnvironment && canKeepSavedServer ? (
+          {remoteOnly ? (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                stopConnecting()
+                remoteOnly.cancel()
+              }}
+            >
+              Cancel
+            </Button>
+          ) : existingEnvironment && canKeepSavedServer ? (
             <Button type="button" variant="outline" onClick={keep}>
               {t('auto.web.WebConnect.keepSavedServer', 'Keep saved server')}
             </Button>

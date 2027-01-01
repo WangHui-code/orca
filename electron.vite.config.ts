@@ -315,6 +315,7 @@ export const electronViteConfig: UserConfig = {
           'pet-window': resolve('src/renderer/pet-window.html'),
           popout: resolve('src/renderer/popout.html'),
           space: resolve('src/renderer/space.html'),
+          'remote-only': resolve('src/renderer/remote-only.html'),
           web: resolve('src/renderer/web-index.html')
         }
       }

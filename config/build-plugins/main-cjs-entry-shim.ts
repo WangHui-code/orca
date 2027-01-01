@@ -101,6 +101,15 @@ export function createMainCjsEntryShimPlugin(): Plugin {
       if (!entry || entry.type !== 'chunk') {
         return
       }
+      const remote = bundle['remote-only.js']
+      if (
+        !remote ||
+        remote.type !== 'chunk' ||
+        remote.dynamicImports.length ||
+        remote.imports.some((id) => !['electron', 'node:path', 'node:url'].includes(id))
+      ) {
+        this.error('The remote-only desktop entry must load independently of the host runtime.')
+      }
       this.emitFile({
         type: 'asset',
         fileName: MAIN_RUNTIME_FILE_NAME,
@@ -115,7 +124,18 @@ export function createMainCjsEntryShimPlugin(): Plugin {
         })
         delete bundle['index.js.map']
       }
-      entry.code = `${createInheritedOrcaIdentityDropBanner()}${createMainCompileCacheEnableBanner()}module.exports = require('./${MAIN_RUNTIME_FILE_NAME}')\n`
+      entry.code = createMainEntryShim()
     }
   }
+}
+
+// Select before even the first static import of the desktop host (including preflight).
+export function createMainEntryShim(): string {
+  return `${createInheritedOrcaIdentityDropBanner()}
+if (process.env.ORCA_REMOTE_ONLY === '1') {
+  module.exports = require('./remote-only.js')
+} else {
+  ${createMainCompileCacheEnableBanner()}module.exports = require('./${MAIN_RUNTIME_FILE_NAME}')
+}
+`
 }
