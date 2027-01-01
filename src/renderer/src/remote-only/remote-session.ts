@@ -1,3 +1,4 @@
+import { createStructuredAgentSessionOperationId } from '#shared/agent-session/lifecycle/operations/structured-agent-session-mutation'
 import { createNonSecureContextUuid } from '#shared/identifiers/non-secure-context-uuid'
 import type { RpcResultByMethod } from '#shared/rpc-contract/rpc-result-by-method'
 import type { RpcSendParams } from '#shared/rpc-contract/rpc-send-params'
@@ -61,19 +62,25 @@ export function remoteSession(
   return {
     call,
     async sendMessage(sessionId: string, expectedRuntimeFence: number, text: string) {
-      const body = structuredAgentSessionSendBody(text, [])
-      const { envelope } = structuredAgentSessionMessageSendMutation({
-        sessionId,
-        expectedRuntimeFence,
-        body,
-        clientOperationId: createNonSecureContextUuid()
-      })
-      const result = await call('agentSession.send', { envelope, body })
+      const result = await call(
+        'agentSession.send',
+        remoteMessage(sessionId, expectedRuntimeFence, text)
+      )
       if (!result.ok) {
         throw new Error(result.refusal.message)
       }
     }
   }
+}
+
+export function remoteMessage(sessionId: string, expectedRuntimeFence: number, text: string) {
+  const { envelope, body } = structuredAgentSessionMessageSendMutation({
+    sessionId,
+    expectedRuntimeFence,
+    body: structuredAgentSessionSendBody(text, []),
+    clientOperationId: createStructuredAgentSessionOperationId(createNonSecureContextUuid)
+  })
+  return { envelope, body }
 }
 
 export type RemoteSession = ReturnType<typeof remoteSession>

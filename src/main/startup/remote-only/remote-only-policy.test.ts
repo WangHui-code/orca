@@ -45,6 +45,11 @@ describe('remote-only startup', () => {
   it('refuses local execution endpoints even after URL canonicalization', () => {
     for (const endpoint of [
       'ws://localhost.',
+      'ws://localhost..',
+      'ws://host.localhost..',
+      'ws://127.1..',
+      'ws://0.0.0.0..',
+      'ws://[::ffff:0:127.0.0.1]',
       'ws://host.localhost',
       'ws://127.1',
       'wss://0x7f000001',

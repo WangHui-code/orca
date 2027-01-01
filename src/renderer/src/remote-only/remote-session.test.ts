@@ -1,5 +1,9 @@
 import { expect, it } from 'vitest'
-import { remoteSession } from './remote-session'
+import {
+  agentSessionOperationKey,
+  evaluateAgentSessionOperation
+} from '#shared/agent-session/lifecycle/operations/agent-session-operation-ledger'
+import { remoteMessage, remoteSession } from './remote-session'
 import { RemoteHosts } from './remote-hosts'
 import { uncheckedRuntimeHostStatusSnapshot } from '#shared/remote-runtime/host-status/runtime-host-status'
 import { RUNTIME_PROTOCOL_VERSION } from '#shared/remote-runtime/protocol/protocol-version'
@@ -63,4 +67,22 @@ it('never routes local or unknown host ids, including from a tampered saved pair
   expect(catalog.list()).toEqual([])
   expect(() => catalog.connect('local', () => {})).toThrow('Select a paired remote host')
   expect(() => catalog.connect('web-bad', () => {})).toThrow('Select a paired remote host')
+})
+
+it('builds chat sends the host ledger admits once and replays on retry', () => {
+  const { envelope } = remoteMessage('chat-a', 1, 'Hello')
+  const request = {
+    callerKey: 'web-a',
+    operationId: envelope.clientOperationId,
+    fingerprint: envelope.payloadFingerprint,
+    now: Date.now()
+  }
+  const first = evaluateAgentSessionOperation({ ...request, rows: new Map() })
+  expect(first.decision).toBe('admit')
+  if (first.decision === 'admit') {
+    const rows = new Map([
+      [agentSessionOperationKey(request.callerKey, request.operationId), first.row]
+    ])
+    expect(evaluateAgentSessionOperation({ ...request, rows }).decision).toBe('replay')
+  }
 })

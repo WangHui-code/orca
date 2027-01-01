@@ -13,6 +13,7 @@ export function isRemoteOnlyEndpoint(input: string): boolean {
   const host = endpoint.hostname.replace(/\.$/, '')
   return (
     Boolean(host) &&
+    !endpoint.hostname.includes('..') &&
     ![
       'localhost',
       'localhost.localdomain',
@@ -27,6 +28,6 @@ export function isRemoteOnlyEndpoint(input: string): boolean {
     ].includes(host) &&
     !host.endsWith('.localhost') &&
     !/^127\.\d+\.\d+\.\d+$/.test(host) &&
-    !/^\[::(?:ffff:)?7f[\da-f]{2}:[\da-f]+\]$/.test(host)
+    !/^\[::(?:ffff:(?:0:)?)?7f[\da-f]{2}:[\da-f]+\]$/.test(host)
   )
 }
