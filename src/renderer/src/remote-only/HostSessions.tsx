@@ -1,231 +1,37 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, RefreshCw } from 'lucide-react'
+import {
+  Bot,
+  ChevronDown,
+  ChevronRight,
+  Folder,
+  ListTodo,
+  MessageSquare,
+  RefreshCw,
+  SquareTerminal
+} from 'lucide-react'
+import { SettingsGroup } from '@/components/settings/section-layout/SettingsGroup'
+import { WORKTREE_CARD_SURFACE_CLASS_NAME } from '@/components/sidebar/workspace-card/surface/worktree-card-frame-geometry'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { cn } from '@/lib/class-names'
 import type { WebRuntimeClient } from '../web/runtime/client/web-runtime-client'
-import { remoteSession, type RemoteSession } from './remote-session'
+import { remoteSession } from './remote-session'
+import { readPage, type Content, type Page } from './session-pages'
 import { errorMessage } from '#shared/errors/error-message'
-import { isTextBlock } from '#shared/native-chat/native-chat-types'
-
-type Page =
-  | { kind: 'Bots' | 'Workspaces' | 'Settings' }
-  | { kind: 'Chats' | 'Tasks'; botId: string; title: string }
-  | { kind: 'Terminals'; workspaceId?: string; title?: string }
-  | { kind: 'Terminal'; handle: string; incarnation?: string; writable: boolean; title: string }
-  | { kind: 'Chat'; sessionId: string; title: string }
-
-type Row = { id: string; title: string; detail?: string | null; open?: Page }
-type Content = { rows: Row[]; truncated?: boolean; send?: (text: string) => Promise<void> }
 
 const rowsPerPage = 100
-const terminalLines = 120
-const terminalCharacters = 64 * 1024
+const bots: Page = { kind: 'Bots' }
+const workspaces: Page = { kind: 'Workspaces' }
 
-function terminalSnapshot(tail: string[]): { text: string; truncated: boolean } {
-  const lines: string[] = []
-  let remaining = terminalCharacters
-  for (let i = tail.length - 1; i >= 0 && lines.length < terminalLines; i--) {
-    const line = tail[i]
-    if (remaining < 0) {
-      break
-    }
-    if (line.length > remaining) {
-      // Copy the suffix so a single oversized line cannot keep the whole string alive.
-      const suffix = line.slice(line.length - remaining).replace(/^[\uDC00-\uDFFF]/, '')
-      lines.push(structuredClone(suffix))
-      return { text: lines.toReversed().join('\n'), truncated: true }
-    }
-    lines.push(line)
-    remaining -= line.length + 1
-  }
-  return { text: lines.toReversed().join('\n'), truncated: lines.length < tail.length }
-}
+type Navigation = { client: WebRuntimeClient; onOpen: (page: Page) => void }
 
-async function readPage(session: RemoteSession, page: Page, signal: AbortSignal): Promise<Content> {
-  const { call } = session
-  switch (page.kind) {
-    case 'Bots': {
-      const { bots } = await call('bots.list', undefined, signal)
-      return {
-        rows: bots.map(({ id, name }) => ({
-          id,
-          title: name,
-          open: { kind: 'Chats', botId: id, title: name }
-        }))
-      }
-    }
-    case 'Chats': {
-      const { chats } = await call(
-        'bots.chats',
-        { botId: page.botId, excludeWorkers: true },
-        signal
-      )
-      return {
-        rows: chats.map((chat) => {
-          const title = chat.title || (chat.home ? 'Home chat' : 'Untitled chat')
-          return {
-            id: chat.id,
-            title,
-            detail: chat.lastSaid || chat.lastAsked,
-            open: { kind: 'Chat', sessionId: chat.id, title }
-          }
-        })
-      }
-    }
-    case 'Tasks': {
-      const result = await call('bots.items.owner.list', { botId: page.botId }, signal)
-      return {
-        rows: result.items.map((item) => ({
-          id: item.uid,
-          title: `#${item.number} · ${item.title}`,
-          detail: item.status,
-          open: item.chat.gone
-            ? undefined
-            : { kind: 'Chat', sessionId: item.chat.id, title: item.title }
-        })),
-        truncated: !!result.nextClosedCursor
-      }
-    }
-    case 'Chat': {
-      const { page: history } = await call(
-        'agentSession.history',
-        {
-          sessionId: page.sessionId,
-          direction: 'tail',
-          limit: 60
-        },
-        signal
-      )
-      if (history.sessionId !== page.sessionId) {
-        throw new Error('The selected chat changed.')
-      }
-      const fence = history.fence
-      return {
-        rows: history.items.flatMap(({ itemId, body }) => {
-          if (body.kind !== 'message') {
-            return []
-          }
-          const text = body.blocks
-            .filter(isTextBlock)
-            .map((block) => block.text)
-            .join('\n')
-          return [{ id: itemId, title: body.role, detail: text || 'Non-text message' }]
-        }),
-        truncated: history.hasOlder,
-        send: fence ? (text) => session.sendMessage(page.sessionId, fence, text) : undefined
-      }
-    }
-    case 'Workspaces': {
-      const result = await call('worktree.list', { limit: 100 }, signal)
-      return {
-        rows: result.worktrees.map(({ id, displayName, git }) => ({
-          id,
-          title: displayName || git.path,
-          detail: git.branch || git.path,
-          open: { kind: 'Terminals', workspaceId: id, title: displayName }
-        })),
-        truncated: result.truncated
-      }
-    }
-    case 'Terminals': {
-      const result = await call(
-        'terminal.list',
-        {
-          includeVisualLayouts: false,
-          includePreview: false
-        },
-        signal
-      )
-      return {
-        rows: result.terminals
-          .filter((term) => !page.workspaceId || term.worktreeId === page.workspaceId)
-          .map((term) => {
-            const title = term.paneTitle || term.title || term.handle
-            const writable =
-              term.connected &&
-              term.writable &&
-              !!term.incarnationId &&
-              (term.verdict === undefined || term.verdict === 'live')
-            return {
-              id: term.handle,
-              title,
-              detail: `${writable ? 'Writable' : 'Read only'} · ${term.worktreePath}`,
-              open: {
-                kind: 'Terminal',
-                title,
-                handle: term.handle,
-                incarnation: term.incarnationId ?? undefined,
-                writable
-              }
-            }
-          }),
-        truncated: result.truncated
-      }
-    }
-    case 'Terminal': {
-      const target = { terminal: page.handle, expectedIncarnationId: page.incarnation }
-      const { terminal } = await call('terminal.read', { ...target, limit: terminalLines }, signal)
-      if (terminal.handle !== page.handle) {
-        throw new Error('The selected terminal changed.')
-      }
-      const snapshot = terminalSnapshot(terminal.tail)
-      return {
-        rows: [{ id: page.handle, title: 'Recent output', detail: snapshot.text }],
-        truncated: terminal.truncated || snapshot.truncated,
-        send:
-          page.writable && page.incarnation && terminal.status === 'running'
-            ? async (text) => {
-                const { send } = await call('terminal.send', {
-                  ...target,
-                  text,
-                  enter: true,
-                  requireWriteSettlement: true
-                })
-                if (!send.accepted) {
-                  throw new Error('The host did not accept this input.')
-                }
-              }
-            : undefined
-      }
-    }
-    case 'Settings': {
-      const { settings } = await call('settings.get', undefined, signal)
-      return {
-        rows: [
-          { id: 'name', title: 'Host name', detail: settings.machineName || 'Not set' },
-          {
-            id: 'agent',
-            title: 'Default agent',
-            detail: settings.defaultTuiAgent || 'Not reported'
-          },
-          {
-            id: 'bots',
-            title: 'Bots',
-            detail:
-              settings.botsEnabled === undefined
-                ? 'Not reported'
-                : settings.botsEnabled
-                  ? 'Enabled'
-                  : 'Disabled'
-          }
-        ]
-      }
-    }
-  }
-}
-
-const tabs = ['Bots', 'Workspaces', 'Terminals', 'Settings'] as const
-
-export function HostSessions({ client }: { client: WebRuntimeClient }): React.JSX.Element {
+function usePage(client: WebRuntimeClient, page: Page) {
   const session = useMemo(() => remoteSession(client), [client])
-  const [path, setPath] = useState<Page[]>([{ kind: 'Bots' }])
-  const page = path.at(-1)!
   const [content, setContent] = useState<Content>()
-  const [offset, setOffset] = useState(0)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
-  const [draft, setDraft] = useState('')
-  const [sending, setSending] = useState(false)
+  const [offset, setOffset] = useState(0)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -243,16 +49,198 @@ export function HostSessions({ client }: { client: WebRuntimeClient }): React.JS
     return () => controller.abort()
   }, [session, page, revision])
 
-  function navigate(next: Page[]): void {
+  function refresh(): void {
     setContent(undefined)
     setOffset(0)
     setError('')
-    if (next !== path) {
-      setDraft('')
-    }
-    setPath(next)
     setRevision((n) => n + 1)
   }
+  const count = content?.rows.length ?? 0
+  const notices = (
+    <>
+      {error && (
+        <p role="alert" className="wrap-anywhere py-2 text-xs text-destructive">
+          {error}
+        </p>
+      )}
+      {!content && !error && (
+        <p role="status" className="py-2 text-xs text-muted-foreground">
+          Loading…
+        </p>
+      )}
+      {content?.truncated && (
+        <p className="py-2 text-xs text-muted-foreground">
+          Showing a partial result from this host.
+        </p>
+      )}
+      {content && !count && (
+        <p className="py-2 text-xs text-muted-foreground">No entries on this host.</p>
+      )}
+    </>
+  )
+  const pagination = count > rowsPerPage && (
+    <nav
+      aria-label={`${page.kind} pages`}
+      className="flex flex-wrap items-center gap-1 py-1 text-2xs text-muted-foreground"
+    >
+      <Button
+        size="xs"
+        variant="ghost"
+        disabled={!offset}
+        onClick={() => setOffset(offset - rowsPerPage)}
+      >
+        Previous
+      </Button>
+      <span className="tabular-nums">
+        {offset + 1}–{Math.min(offset + rowsPerPage, count)} of {count}
+      </span>
+      <Button
+        size="xs"
+        variant="ghost"
+        disabled={offset + rowsPerPage >= count}
+        onClick={() => setOffset(offset + rowsPerPage)}
+      >
+        Next
+      </Button>
+    </nav>
+  )
+  return {
+    content,
+    refresh,
+    setError,
+    notices,
+    pagination,
+    offset,
+    rows: content?.rows.slice(offset, offset + rowsPerPage)
+  }
+}
+
+type ListProps = Navigation & { botId?: string; workspaceId?: string; disabled: boolean }
+
+export function WorkspaceList(props: ListProps): React.JSX.Element {
+  return (
+    <nav
+      aria-label="Remote sessions"
+      className="worktree-sidebar-scrollbar min-h-0 flex-1 overflow-auto py-2 pl-1"
+    >
+      <Button
+        variant="ghost-inset"
+        size="sm"
+        className="ml-1 w-[calc(100%-0.25rem)] justify-start text-[13px]"
+        disabled={props.disabled}
+        onClick={() => props.onOpen({ kind: 'Terminals' })}
+      >
+        <SquareTerminal />
+        All terminals
+      </Button>
+      <SidebarSection {...props} page={bots} />
+      <SidebarSection {...props} page={workspaces} />
+    </nav>
+  )
+}
+
+function SidebarSection({
+  client,
+  page,
+  botId,
+  workspaceId,
+  disabled,
+  onOpen
+}: ListProps & { page: Page }): React.JSX.Element {
+  const [expanded, setExpanded] = useState(true)
+  const { refresh, notices, pagination, rows } = usePage(client, page)
+  const Icon = page.kind === 'Bots' ? Bot : Folder
+  const selected = page.kind === 'Bots' ? botId : workspaceId
+  return (
+    <section className="mt-3">
+      <div className="flex items-center gap-1 pl-1.5 text-muted-foreground">
+        <button
+          className="flex h-7 flex-1 items-center gap-1 text-xs font-medium hover:text-foreground"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+          {page.kind}
+        </button>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              size="icon-xs"
+              variant="ghost-inset"
+              aria-label={`Refresh ${page.kind}`}
+              onClick={refresh}
+            >
+              <RefreshCw className="size-3.5" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="top" sideOffset={4}>
+            Refresh {page.kind.toLowerCase()}
+          </TooltipContent>
+        </Tooltip>
+      </div>
+      {expanded && (
+        <div className="flex flex-col">
+          <div className="pl-3">
+            {notices}
+            {pagination}
+          </div>
+          {rows?.map(({ id, title, detail, open }) => (
+            <button
+              key={id}
+              disabled={disabled || !open}
+              onClick={() => open && onOpen(open)}
+              aria-current={selected === id ? 'page' : undefined}
+              data-current={selected === id}
+              data-worktree-card-surface=""
+              data-worktree-card-v2=""
+              data-worktree-card-active={selected === id ? 'primary' : undefined}
+              className={cn(
+                WORKTREE_CARD_SURFACE_CLASS_NAME,
+                'flex items-center gap-2 py-1.5 pl-2.5 text-left text-[13px] focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-worktree-sidebar-ring',
+                selected !== id && 'worktree-sidebar-card-hover'
+              )}
+            >
+              <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="min-w-0">
+                <span className="block truncate font-medium">{title}</span>
+                {detail && (
+                  <span className="block truncate font-mono text-2xs text-muted-foreground">
+                    {detail}
+                  </span>
+                )}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
+export function SessionView({
+  client,
+  page,
+  onOpen,
+  sending,
+  setSending
+}: Navigation & {
+  page: Page
+  sending: boolean
+  setSending: (value: boolean) => void
+}): React.JSX.Element {
+  const { content, refresh, setError, notices, pagination, rows, offset } = usePage(client, page)
+  const [draft, setDraft] = useState('')
+  const chat = page.kind === 'Chat'
+  const terminal = page.kind === 'Terminal'
+  const settings = page.kind === 'Settings'
+  const title =
+    'title' in page && page.title
+      ? page.title
+      : page.kind === 'Bots'
+        ? 'Tasks by bot'
+        : settings
+          ? 'Host settings'
+          : page.kind
 
   async function send(): Promise<void> {
     if (!content?.send || sending || !draft.trim()) {
@@ -262,7 +250,7 @@ export function HostSessions({ client }: { client: WebRuntimeClient }): React.JS
     try {
       await content.send(draft)
       setDraft('')
-      navigate(path)
+      refresh()
     } catch (err) {
       setError(`${errorMessage(err)} Check the remote session before trying again.`)
     } finally {
@@ -271,141 +259,121 @@ export function HostSessions({ client }: { client: WebRuntimeClient }): React.JS
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 p-5">
-      <nav aria-label="Remote sessions" className="flex flex-wrap items-center gap-1">
-        {tabs.map((tab) => (
-          <Button
-            key={tab}
-            variant={path[0]?.kind === tab ? 'secondary' : 'ghost'}
-            size="sm"
-            disabled={sending}
-            onClick={() => navigate([{ kind: tab }])}
-          >
-            {tab}
-          </Button>
-        ))}
-        <Button
-          variant="outline"
-          size="sm"
-          className="ml-auto"
-          disabled={sending}
-          onClick={() => navigate(path)}
-        >
-          <RefreshCw className="size-4" />
+    <>
+      <div className="tab-group-canvas flex h-(--app-header-height) shrink-0 items-center gap-1 border-b border-sidebar-border px-2 text-xs">
+        <h2 className="mr-auto min-w-0 truncate px-1.5 font-medium">{title}</h2>
+        {(page.kind === 'Chats' || page.kind === 'Tasks') &&
+          (['Chats', 'Tasks'] as const).map((kind) => (
+            <Button
+              key={kind}
+              size="xs"
+              variant="ghost"
+              className="h-pill aria-current:bg-(--tab-active)"
+              aria-current={page.kind === kind ? 'page' : undefined}
+              onClick={() => onOpen({ ...page, kind })}
+            >
+              {kind === 'Chats' ? (
+                <MessageSquare className="size-3.5" />
+              ) : (
+                <ListTodo className="size-3.5" />
+              )}
+              {kind}
+            </Button>
+          ))}
+        <Button variant="ghost" size="xs" disabled={sending} onClick={refresh}>
+          <RefreshCw className="size-3.5" />
           Refresh
         </Button>
-      </nav>
-      <div className="flex items-center gap-2">
-        {path.length > 1 && (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={sending}
-            onClick={() => navigate(path.slice(0, -1))}
-          >
-            <ArrowLeft />
-            Back
-          </Button>
-        )}
-        <h3 className="truncate font-semibold">
-          {'title' in page && page.title ? `${page.title} · ` : ''}
-          {page.kind}
-        </h3>
-        {(page.kind === 'Chats' || page.kind === 'Tasks') && (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={sending}
-            onClick={() =>
-              navigate([
-                ...path.slice(0, -1),
-                { ...page, kind: page.kind === 'Chats' ? 'Tasks' : 'Chats' }
-              ])
-            }
-          >
-            {page.kind === 'Chats' ? 'Tasks' : 'Chats'}
-          </Button>
-        )}
       </div>
-      {error && (
-        <p role="alert" className="break-words text-destructive">
-          {error}
-        </p>
-      )}
-      {content && content.rows.length > rowsPerPage && (
-        <nav aria-label="Result pages" className="flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={offset === 0}
-            onClick={() => setOffset(offset - rowsPerPage)}
-          >
-            Previous
-          </Button>
-          <span className="text-xs text-muted-foreground">
-            {offset + 1}–{Math.min(offset + rowsPerPage, content.rows.length)} of{' '}
-            {content.rows.length}
-          </span>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={offset + rowsPerPage >= content.rows.length}
-            onClick={() => setOffset(offset + rowsPerPage)}
-          >
-            Next
-          </Button>
-        </nav>
-      )}
-      <div key={offset} className="scrollbar-sleek min-h-0 flex-1 overflow-auto">
-        {!content && !error && (
-          <p role="status" className="text-muted-foreground">
-            Loading…
-          </p>
+      {pagination && <div className="px-3">{pagination}</div>}
+      <div
+        key={offset}
+        className={cn(
+          'scrollbar-sleek min-h-0 flex-1 overflow-auto',
+          settings && 'settings-view-shell'
         )}
-        {content?.truncated && (
-          <p className="mb-2 text-xs text-muted-foreground">
-            Showing a partial result from this host.
-          </p>
-        )}
-        {content?.rows.length === 0 && (
-          <p className="text-muted-foreground">No entries on this host.</p>
-        )}
-        {content?.rows.slice(offset, offset + rowsPerPage).map(({ id, title, detail, open }) =>
-          open ? (
-            <Button
-              key={id}
-              variant="ghost"
-              className="h-auto w-full justify-start py-3 text-left"
-              onClick={() => navigate([...path, open])}
-            >
-              <span className="min-w-0">
-                <span className="block truncate">{title}</span>
-                {detail && (
-                  <span className="block truncate text-xs font-normal text-muted-foreground">
-                    {detail}
+      >
+        <div
+          className={cn(
+            'p-3',
+            chat && 'mx-auto max-w-3xl space-y-4 px-6 py-5',
+            settings && 'mx-auto max-w-[784px] px-8 py-7'
+          )}
+        >
+          {notices}
+          {settings && rows ? (
+            <SettingsGroup title="Remote host" description="Read only. Make changes on the host.">
+              {rows.map((row) => (
+                <div
+                  data-settings-row=""
+                  key={row.id}
+                  className="flex min-h-11 flex-wrap items-center justify-between gap-2 py-2"
+                >
+                  <span>{row.title}</span>
+                  <span className="wrap-anywhere text-settings-detail text-muted-foreground">
+                    {row.detail}
                   </span>
+                </div>
+              ))}
+            </SettingsGroup>
+          ) : terminal ? (
+            <pre className="w-max min-w-full select-text font-mono text-xs">
+              {rows?.[0]?.detail}
+            </pre>
+          ) : chat ? (
+            rows?.map((row) => (
+              <article
+                key={row.id}
+                className={cn(
+                  'select-text wrap-anywhere whitespace-pre-wrap text-chat-foreground',
+                  row.title === 'user' &&
+                    'ml-auto w-fit max-w-[85%] rounded-xl bg-muted px-4 py-2 text-foreground'
                 )}
-              </span>
-            </Button>
-          ) : (
-            <div key={id} className="border-b border-border py-3">
-              <p className="text-xs font-medium text-muted-foreground">{title}</p>
-              <p
-                className={
-                  page.kind === 'Terminal'
-                    ? 'mt-1 whitespace-pre font-mono text-xs'
-                    : 'mt-1 whitespace-pre-wrap break-words'
-                }
               >
-                {detail}
-              </p>
-            </div>
-          )
-        )}
+                <span className="sr-only">{row.title} </span>
+                {row.detail}
+              </article>
+            ))
+          ) : (
+            rows?.map(({ id, title, detail, open }) => (
+              <Button
+                key={id}
+                variant="ghost-inset"
+                disabled={!open}
+                onClick={() => open && onOpen(open)}
+                className="h-auto w-full justify-start gap-3 py-2 text-left text-[13px] disabled:opacity-100"
+              >
+                {page.kind === 'Terminals' ? (
+                  <SquareTerminal />
+                ) : page.kind === 'Tasks' ? (
+                  <ListTodo />
+                ) : page.kind === 'Bots' ? (
+                  <Bot />
+                ) : (
+                  <MessageSquare />
+                )}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{title}</span>
+                  {detail && (
+                    <span
+                      className={cn(
+                        'block truncate text-xs font-normal text-muted-foreground',
+                        page.kind === 'Terminals' && 'font-mono'
+                      )}
+                    >
+                      {detail}
+                    </span>
+                  )}
+                </span>
+                {open && <ChevronRight className="size-3.5 text-muted-foreground" />}
+              </Button>
+            ))
+          )}
+        </div>
       </div>
       {content?.send ? (
         <form
-          className="flex gap-2"
+          className={cn('flex gap-2 p-3', chat && 'mx-auto w-full max-w-3xl px-6 pb-5')}
           onSubmit={(event) => {
             event.preventDefault()
             void send()
@@ -414,9 +382,7 @@ export function HostSessions({ client }: { client: WebRuntimeClient }): React.JS
           <Input
             aria-label="Remote input"
             placeholder={
-              page.kind === 'Terminal'
-                ? 'Send a line to this remote terminal'
-                : 'Message this remote chat'
+              terminal ? 'Send a line to this remote terminal' : 'Message this remote chat'
             }
             disabled={sending}
             autoComplete="off"
@@ -429,12 +395,12 @@ export function HostSessions({ client }: { client: WebRuntimeClient }): React.JS
         </form>
       ) : (
         content &&
-        (page.kind === 'Chat' || page.kind === 'Terminal') && (
-          <p className="text-xs text-muted-foreground">
+        (chat || terminal) && (
+          <p className="p-3 text-xs text-muted-foreground">
             Read only. The host did not provide a writable session.
           </p>
         )
       )}
-    </div>
+    </>
   )
 }

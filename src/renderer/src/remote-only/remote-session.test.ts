@@ -4,29 +4,32 @@ import {
   evaluateAgentSessionOperation
 } from '#shared/agent-session/lifecycle/operations/agent-session-operation-ledger'
 import { remoteMessage, remoteSession } from './remote-session'
+import { readPage } from './session-pages'
 import { RemoteHosts } from './remote-hosts'
 import { uncheckedRuntimeHostStatusSnapshot } from '#shared/remote-runtime/host-status/runtime-host-status'
 import { RUNTIME_PROTOCOL_VERSION } from '#shared/remote-runtime/protocol/protocol-version'
 
+const statusOwner = {
+  read: () => ({
+    ...uncheckedRuntimeHostStatusSnapshot({ environmentId: 'web-a', pairingRevision: 1 }, 1),
+    verification: 'verified' as const,
+    transport: 'ready' as const,
+    status: {
+      runtimeId: 'a',
+      rendererGraphEpoch: 0,
+      graphStatus: 'ready' as const,
+      authoritativeWindowId: null,
+      liveTabCount: 1,
+      liveLeafCount: 1,
+      runtimeProtocolVersion: RUNTIME_PROTOCOL_VERSION
+    }
+  })
+}
+
 it('will not deliver a queued command after a connection changes, or forward a local capability', async () => {
   const client = {
     connectionEpoch: 1,
-    statusOwner: {
-      read: () => ({
-        ...uncheckedRuntimeHostStatusSnapshot({ environmentId: 'web-a', pairingRevision: 1 }, 1),
-        verification: 'verified' as const,
-        transport: 'ready' as const,
-        status: {
-          runtimeId: 'a',
-          rendererGraphEpoch: 0,
-          graphStatus: 'ready' as const,
-          authoritativeWindowId: null,
-          liveTabCount: 1,
-          liveLeafCount: 1,
-          runtimeProtocolVersion: RUNTIME_PROTOCOL_VERSION
-        }
-      })
-    },
+    statusOwner,
     async call(
       _method: string,
       _params: unknown,
@@ -38,9 +41,17 @@ it('will not deliver a queued command after a connection changes, or forward a l
     }
   }
   const session = remoteSession(client)
-  await expect(Reflect.apply(session.call, undefined, ['shell.openPath', {}])).rejects.toThrow(
-    'Unavailable in remote-only mode'
-  )
+  for (const method of [
+    'shell.openPath',
+    'terminal.create',
+    'settings.update',
+    'worktree.create',
+    'browser.open'
+  ]) {
+    await expect(Reflect.apply(session.call, undefined, [method, {}])).rejects.toThrow(
+      'Unavailable in remote-only mode'
+    )
+  }
   await expect(session.call('terminal.send', { terminal: 'tty', text: 'fixture' })).rejects.toThrow(
     'Remote host disconnected'
   )
@@ -85,4 +96,62 @@ it('builds chat sends the host ledger admits once and replays on retry', () => {
     ])
     expect(evaluateAgentSessionOperation({ ...request, rows }).decision).toBe('replay')
   }
+})
+
+it('rejects late workspace results when the host reconnects during navigation', async () => {
+  const client = {
+    connectionEpoch: 1,
+    statusOwner,
+    async call() {
+      client.connectionEpoch++
+      return { id: '1', ok: true as const, result: { worktrees: [] }, _meta: { runtimeId: 'a' } }
+    }
+  }
+  await expect(
+    readPage(remoteSession(client), { kind: 'Workspaces' }, new AbortController().signal)
+  ).rejects.toThrow('Remote host disconnected')
+})
+
+it('does not open an ambiguous handle hidden by the workspace filter or enable input after exit', async () => {
+  const terminal = {
+    worktreeId: 'a',
+    title: 'build',
+    handle: 'same',
+    connected: true,
+    writable: true,
+    incarnationId: 'one'
+  }
+  const session = remoteSession({
+    connectionEpoch: 1,
+    statusOwner,
+    async call(method) {
+      const result =
+        method === 'terminal.list'
+          ? {
+              terminals: [
+                terminal,
+                { ...terminal, worktreeId: 'b' },
+                { ...terminal, handle: 'other' }
+              ]
+            }
+          : { terminal: { handle: 'other', status: 'exited', tail: ['done'] } }
+      return { id: '1', ok: true, result, _meta: { runtimeId: 'a' } }
+    }
+  })
+  const signal = new AbortController().signal
+  const { rows } = await readPage(session, { kind: 'Terminals', workspaceId: 'a' }, signal)
+  expect(rows.map((row) => row.open)).toEqual([
+    undefined,
+    {
+      kind: 'Terminal',
+      title: 'build',
+      handle: 'other',
+      incarnation: 'one',
+      writable: true
+    }
+  ])
+  const page = rows[1].open!
+  const output = await readPage(session, page, signal)
+  expect(output.rows[0].detail).toBe('done')
+  expect(output.send).toBeUndefined()
 })

@@ -13,11 +13,32 @@ pnpm build:win:remote-only
 
 The install step skips the full desktop's native postinstall. Use a separate checkout for ordinary desktop development. The first build needs network access for Electron and the Electron Builder tools. On Linux x64, use the same pnpm commands with `export ORCA_PNPM_GLOBAL_VIRTUAL_STORE=0` and Wine with 32-bit support on `PATH`. On a headless builder, run the last command under `xvfb-run -a`.
 
-Copy `dist/remote-only-win/orca-remote-windows-<version>-x64-setup.exe` to Windows and run it. This is an unsigned, per-user NSIS test build. Windows may warn about an unknown publisher. Launch **Orca Remote** from Start after installation. No environment variable is needed. Confirm that the host picker opens before connecting, then follow **Connect** below. To remove it, select **Orca Remote** under **Settings → Apps → Installed apps**.
+Copy `dist/remote-only-win/orca-remote-windows-<version>-x64-setup.exe` to Windows and run it. This is an unsigned, per-user NSIS test build. Windows may warn about an unknown publisher. Launch **Orca Remote** from Start after installation. No environment variable is needed. Confirm that the desktop opens without connecting, then follow **Connect** below. To remove it, select **Orca Remote** under **Settings → Apps → Installed apps**.
 
 The command rebuilds the workspace packages and Electron Vite outputs from the checkout. It packages `main/remote-only.js` directly with the remote page and its Vite dependencies. It checks the packaged ASAR against the staged files and verifies the installer archive. The app has a separate identity, profile and shortcuts. It omits the local runtime, desktop preload, host installation hooks and updater. Rebuild and reinstall to test another revision.
 
-## Windows x64 package audit (1.4.214)
+## Desktop layout
+
+Orca Remote uses the desktop shell frame, 36 px header, 40 px app rail, collapsible left sidebar, workspace card, status bar and built-in light and dark themes. It follows the system appearance. The native window frame remains visible. The app uses the desktop landing brand, rail buttons and keyboard navigation, sidebar card geometry and Settings groups without mounting the desktop store or window controls.
+
+- **Workspaces** opens the sidebar. Select a bot for **Chats** or a workspace for its **Terminals**. **All terminals** lists terminals across the selected host. Use the header arrow to go back and the sidebar button to hide or show the list.
+- **Tasks** opens a full-width page for the selected bot or asks you to choose a bot. Switch between **Chats** and **Tasks** in the pane header.
+- **Settings** at the foot of the rail opens **Remote hosts**. **Host settings** shows a read-only snapshot once connected. The host button in the header and the server segment in the status bar also open host management.
+- Until a host is verified, tasks and host settings are unavailable. There is no local host, project picker, file explorer, browser panel, process launcher, plugin theme, updater or desktop preload. Chat and terminal panes present text snapshots. There is no local fallback.
+
+## Windows x64 desktop layout build (1.4.214)
+
+Compared with the trimmed client at `d0385ffd`, the unsigned setup file changed from 96,475,364 to 96,510,975 bytes (+35,611 bytes). Its SHA-256 changed from `bf463cb3c9cd4c0974545108303154398e17721985a26c4d3e6655988257ed3e` to `54723f9cff28a17f6a619f9e28fb46b668d4d05bd3053c9b289c999d60ca5281`. Rebuilding can change the installer hash.
+
+| Component                   | Trimmed client | Desktop layout |
+| --------------------------- | -------------: | -------------: |
+| Expanded payload            |    337,139,732 |    337,268,305 |
+| app.asar                    |      3,113,937 |      3,242,510 |
+| Initial renderer JavaScript |        858,615 |        974,365 |
+
+The archive retains 31 payload files and 14 Chromium languages. The remote graph has 39 Vite modules and 43 renderer files including HTML. The desktop settings subsection heading is shared separately so the form controls and window-close coordinator stay out of this build. The Linux memory measurements below describe the earlier trimmed build.
+
+## Earlier Windows x64 package audit (1.4.214)
 
 Compared with the installer from `8fcf7c91`. Sizes are bytes. The payload is the extracted NSIS 7z archive, before installation. Rows inside the payload overlap.
 
@@ -68,7 +89,7 @@ $measure = '.\config\scripts\desktop-distribution\windows\measure-remote-only.ps
 Import-Csv .\remote-memory.csv | Format-Table Stage, Sample, ProcessCount, WorkingSetBytes, PrivateBytes
 ```
 
-The script only observes. Press Enter at each prompt after performing the action. Start closed, launch to the picker, connect to A, open the chat list and a chat, open Workspaces and a terminal, switch to B, then disconnect. Use two test hosts and the same data, window size, display scale and GPU settings across builds. Keep DevTools closed. To repeat a single stage with the client already in position, run
+The script only observes. Press Enter at each prompt after performing the action. Start closed, launch to the desktop, connect to A, open the chat list and a chat, open Workspaces and a terminal, switch to B, then disconnect. Use two test hosts and the same data, window size, display scale and GPU settings across builds. Keep DevTools closed. To repeat a single stage with the client already in position, run
 
 ```powershell
 & $measure -ExecutablePath $exe -Stage Disconnected -SettleSeconds 30 -Samples 5 -IntervalSeconds 2
@@ -93,15 +114,23 @@ In PowerShell set `$env:ORCA_REMOTE_ONLY = '1'` before launching Electron or the
 ## Connect
 
 1. On a trusted remote Orca host, generate a runtime access link. Use a reachable WebSocket address, preferably WSS. Mobile-only QR codes, loopback addresses and SSH tunnel setup are unavailable.
-2. Choose **Add remote host**, name it, paste the pairing URL or code and select **Connect**. The client verifies the remote status before adding it.
-3. Select a host to switch connections. **Disconnect** closes the connection. **Forget** removes the client pairing. Revoke the device on the server to end server-side authorization.
+2. Choose **Add remote host** on the landing page or in **Settings → Remote hosts**, name it, paste the pairing URL or code and select **Connect**. The client verifies the remote status before adding it.
+3. Use **Connect** or **Switch** in **Remote hosts**. **Disconnect** closes the selected connection. **Forget → Remove** clears that pairing. Revoke the device on the server to end server-side authorization.
 
-This client starts on the host picker and connects only after selection. It uses separate Chromium storage. The pairing code stays in memory. Hosts supporting persistent device keys can be remembered after key registration. A **Session only** pairing must be added again after quitting.
+A fresh profile opens the desktop landing page. Saved hosts appear in Settings on startup. Connections require explicit selection. It uses separate Chromium storage. The pairing code stays in memory. Hosts supporting persistent device keys can be remembered after key registration. A **Session only** pairing must be added again after quitting.
 
 ## Scope
 
 View remote bots, recent text chat and tasks, workspaces, terminal output and selected host settings. Use **Refresh** to see new replies and output. A chat accepts text when the host supplies a session fence.
 
-When terminals have the same name, check the workspace path and choose the one marked **Writable**. Sending a line also sends Enter on that host. The client requires a running terminal with an incarnation ID. If the terminal exits, refreshing its output makes the view read only. After an interrupted send, check the remote session before resending.
+When terminals have the same name, check the workspace path and choose the one marked **Writable**. Sending a line also sends Enter on that host. The client requires a running, writable terminal with a unique handle and an incarnation ID. A duplicate handle stays unavailable even if the workspace filter hides the other match. If the terminal exits, refreshing its output makes the view read only. After an interrupted send, check the remote session before resending.
 
 Lists display up to 100 rows per page. Use Previous and Next for the rest of the returned snapshot. Chat requests take the last 60 items. Terminal snapshots keep the newest 120 lines within 65,536 UTF-16 code units and indicate partial results. It omits rich attachments, live streaming, task and settings edits, new workspaces and new processes. It has no local host, desktop preload, daemon, file picker, shell, browser, agent, model, tool or automation controls. The window reads bundled assets and its own pairing data. It does not scan projects or start a local Orca service.
+
+## Desktop regression checks
+
+Use a clean test profile and two synthetic hosts with different names and the same bot and workspace IDs. Keep the window hidden under an isolated display with `ORCA_BACKGROUND_LAUNCH=1` and use Playwright CDP. Never enter real pairing data in test fixtures or screenshots.
+
+1. At 1120 × 760 and 720 × 480, check both system themes, collapse and restore the sidebar, and use the arrow keys on the rail. Verify that Tasks and Host settings cannot open before pairing. Check that a loopback offer is rejected and Escape leaves the form.
+2. Connect A and navigate from a bot to tasks and chats. With 1,200 chat summaries, page forward and back and open a chat. Verify text input goes to A. Check a read-only terminal and a writable one with the same title. Verify the latest output marker survives truncation and input disappears after exit and refresh.
+3. Switch to B while A has a pending read. Check that A's content and draft disappear, only one connection remains and the next refresh reads B. Interrupt B and allow automatic reconnection before trying the manual action. Reload, reconnect with the saved device key, cancel a removal, then remove each host. Verify that each removal clears only its own device key and disconnect leaves no open sockets.

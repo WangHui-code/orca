@@ -2,7 +2,7 @@ import type React from 'react'
 import { useComposedRefs } from 'radix-ui/internal'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { cn } from '@/lib/class-names'
-import { SettingsSubsectionHeader } from '../form-controls/SettingsFormControls'
+import { SettingsSubsectionHeader } from '../form-controls/SettingsSubsectionHeader'
 
 // The card's side inset. Content that must span to the card edges cancels it with the bleed
 // class; a bleeding row restores the inset on its own content with the row bleed class.

@@ -4,6 +4,7 @@ import { pairedRuntimeConnectionFromOffer } from '../../../../shared/remote-runt
 import { cleanPastedPairingCode } from '#shared/remote-runtime/pairing/pasted-pairing-code'
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { Cable, Loader2, Server, ShieldAlert, Trash2 } from 'lucide-react'
+import { SecuritySurface } from '@/components/ui/security-surface'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -186,9 +187,9 @@ export default function WebConnect({
     setError(null)
   }
 
-  return (
-    <div className="flex min-h-dvh items-center justify-center bg-background px-4 py-6 text-foreground">
-      <div className="flex w-full max-w-[520px] flex-col gap-5 rounded-lg border border-border bg-card p-5 shadow-sm">
+  const fields = (
+    <>
+      {!remoteOnly && (
         <div className="flex items-start gap-3">
           <div className="flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-muted">
             <Server size={18} aria-hidden />
@@ -205,109 +206,145 @@ export default function WebConnect({
             </p>
           </div>
         </div>
+      )}
 
-        <div className="grid gap-2">
-          <Label htmlFor="web-runtime-name">
-            {t('auto.web.WebConnect.cb4d287238', 'Server name')}
-          </Label>
-          <Input
-            id="web-runtime-name"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            autoComplete="off"
-          />
+      <div className="grid gap-2">
+        <Label htmlFor="web-runtime-name">
+          {t('auto.web.WebConnect.cb4d287238', 'Server name')}
+        </Label>
+        <Input
+          id="web-runtime-name"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          autoComplete="off"
+        />
+      </div>
+
+      <div className="grid gap-2">
+        <Label htmlFor="web-runtime-pairing-code">
+          {t('auto.web.WebConnect.7a566540de', 'Pairing URL or code')}
+        </Label>
+        <Input
+          id="web-runtime-pairing-code"
+          autoFocus={!!remoteOnly}
+          aria-invalid={!!error}
+          type={remoteOnly ? 'password' : 'text'}
+          value={pairingCode}
+          onChange={(event) => {
+            setPairingCode(event.target.value)
+            setError(null)
+          }}
+          placeholder={t('auto.web.WebConnect.27393856e4', 'orca://pair?code=...')}
+          autoComplete="off"
+          spellCheck={false}
+        />
+      </div>
+
+      {replacedEnvironment && (
+        <div className="flex items-start gap-2 rounded-md border border-border bg-muted px-3 py-2 text-xs leading-5 text-foreground">
+          <ShieldAlert size={15} className="mt-0.5 shrink-0" aria-hidden />
+          <p className="min-w-0 break-words">
+            {t(
+              'auto.web.WebConnect.replaceSavedServer',
+              'This link connects to a different server than "{{name}}" ({{endpoint}}). Connect only if you trust the endpoint below.',
+              {
+                name: replacedEnvironment.name,
+                endpoint: replacedEnvironment.endpoints[0]?.endpoint ?? ''
+              }
+            )}
+          </p>
         </div>
+      )}
 
-        <div className="grid gap-2">
-          <Label htmlFor="web-runtime-pairing-code">
-            {t('auto.web.WebConnect.7a566540de', 'Pairing URL or code')}
-          </Label>
-          <Input
-            id="web-runtime-pairing-code"
-            type={remoteOnly ? 'password' : 'text'}
-            value={pairingCode}
-            onChange={(event) => {
-              setPairingCode(event.target.value)
-              setError(null)
-            }}
-            placeholder={t('auto.web.WebConnect.27393856e4', 'orca://pair?code=...')}
-            autoComplete="off"
-            spellCheck={false}
-          />
+      {sessionGuidance && (
+        <div className="rounded-md border border-border bg-muted px-3 py-2 text-xs leading-5 text-muted-foreground">
+          {sessionGuidance}
         </div>
+      )}
 
-        {replacedEnvironment && (
-          <div className="flex items-start gap-2 rounded-md border border-border bg-muted px-3 py-2 text-xs leading-5 text-foreground">
-            <ShieldAlert size={15} className="mt-0.5 shrink-0" aria-hidden />
-            <p className="min-w-0 break-words">
-              {t(
-                'auto.web.WebConnect.replaceSavedServer',
-                'This link connects to a different server than "{{name}}" ({{endpoint}}). Connect only if you trust the endpoint below.',
-                {
-                  name: replacedEnvironment.name,
-                  endpoint: replacedEnvironment.endpoints[0]?.endpoint ?? ''
-                }
-              )}
-            </p>
-          </div>
-        )}
+      {parsedOffer && (
+        <div className="rounded-md border border-border bg-muted px-3 py-2 text-xs text-muted-foreground">
+          {t('auto.web.WebConnect.4a4c017be1', 'Endpoint:')}{' '}
+          <span className="break-all font-mono text-foreground">{parsedOffer.endpoint}</span>
+        </div>
+      )}
 
-        {sessionGuidance && (
-          <div className="rounded-md border border-border bg-muted px-3 py-2 text-xs leading-5 text-muted-foreground">
-            {sessionGuidance}
-          </div>
-        )}
+      {error && (
+        <div
+          role="alert"
+          className="wrap-anywhere rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+        >
+          {error}
+        </div>
+      )}
 
-        {parsedOffer && (
-          <div className="rounded-md border border-border bg-muted px-3 py-2 text-xs text-muted-foreground">
-            {t('auto.web.WebConnect.4a4c017be1', 'Endpoint:')}{' '}
-            <span className="break-all font-mono text-foreground">{parsedOffer.endpoint}</span>
-          </div>
-        )}
-
-        {error && (
-          <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-            {error}
-          </div>
-        )}
-
-        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
-          {remoteOnly ? (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                stopConnecting()
-                remoteOnly.cancel()
-              }}
-            >
-              Cancel
-            </Button>
-          ) : existingEnvironment && canKeepSavedServer ? (
-            <Button type="button" variant="outline" onClick={keep}>
-              {t('auto.web.WebConnect.keepSavedServer', 'Keep saved server')}
-            </Button>
-          ) : (
-            <Button type="button" variant="outline" onClick={clear} className="gap-2">
-              <Trash2 size={15} aria-hidden />
-              {t('auto.web.WebConnect.2cf9e5a294', 'Clear saved server')}
-            </Button>
-          )}
+      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
+        {remoteOnly ? (
           <Button
             type="button"
-            onClick={() => void connect()}
-            disabled={connecting || !pairingCode.trim()}
-            className="gap-2"
+            variant="ghost"
+            onClick={() => {
+              stopConnecting()
+              remoteOnly.cancel()
+            }}
           >
-            {connecting ? (
-              <Loader2 size={15} className="animate-spin" aria-hidden />
-            ) : (
-              <Cable size={15} aria-hidden />
-            )}
-            {/* Page translation replaces bare text nodes, which crashes the icon swap beside them. */}
-            <span>{t('auto.web.WebConnect.b411ec0069', 'Connect')}</span>
+            Cancel
           </Button>
-        </div>
+        ) : existingEnvironment && canKeepSavedServer ? (
+          <Button type="button" variant="outline" onClick={keep}>
+            {t('auto.web.WebConnect.keepSavedServer', 'Keep saved server')}
+          </Button>
+        ) : (
+          <Button type="button" variant="outline" onClick={clear} className="gap-2">
+            <Trash2 size={15} aria-hidden />
+            {t('auto.web.WebConnect.2cf9e5a294', 'Clear saved server')}
+          </Button>
+        )}
+        <Button
+          type={remoteOnly ? 'submit' : 'button'}
+          onClick={remoteOnly ? undefined : () => void connect()}
+          disabled={connecting || !pairingCode.trim()}
+          className="gap-2"
+        >
+          {connecting ? (
+            <Loader2 size={15} className="animate-spin" aria-hidden />
+          ) : (
+            <Cable size={15} aria-hidden />
+          )}
+          {/* Page translation replaces bare text nodes, which crashes the icon swap beside them. */}
+          <span>{t('auto.web.WebConnect.b411ec0069', 'Connect')}</span>
+        </Button>
+      </div>
+    </>
+  )
+
+  if (remoteOnly) {
+    return (
+      <SecuritySurface>
+        <form
+          className="flex flex-col gap-4 py-4"
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (!connecting && pairingCode.trim()) {
+              void connect()
+            }
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+              stopConnecting()
+              remoteOnly.cancel()
+            }
+          }}
+        >
+          {fields}
+        </form>
+      </SecuritySurface>
+    )
+  }
+  return (
+    <div className="flex min-h-dvh items-center justify-center bg-background px-4 py-6 text-foreground">
+      <div className="flex w-full max-w-[520px] flex-col gap-5 rounded-lg border border-border bg-card p-5 shadow-sm">
+        {fields}
       </div>
     </div>
   )
