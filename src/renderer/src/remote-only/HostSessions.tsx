@@ -105,16 +105,21 @@ async function readPage(session: RemoteSession, page: Page): Promise<Content> {
           .filter((term) => !page.workspaceId || term.worktreeId === page.workspaceId)
           .map((term) => {
             const title = term.paneTitle || term.title || term.handle
+            const writable =
+              term.connected &&
+              term.writable &&
+              !!term.incarnationId &&
+              (term.verdict === undefined || term.verdict === 'live')
             return {
               id: term.handle,
               title,
-              detail: term.worktreePath,
+              detail: `${writable ? 'Writable' : 'Read only'} · ${term.worktreePath}`,
               open: {
                 kind: 'Terminal',
                 title,
                 handle: term.handle,
                 incarnation: term.incarnationId ?? undefined,
-                writable: term.connected && term.writable
+                writable
               }
             }
           }),
@@ -131,7 +136,7 @@ async function readPage(session: RemoteSession, page: Page): Promise<Content> {
         rows: [{ id: page.handle, title: 'Recent output', detail: terminal.tail.join('\n') }],
         truncated: terminal.truncated,
         send:
-          page.writable && page.incarnation
+          page.writable && page.incarnation && terminal.status === 'running'
             ? async (text) => {
                 const { send } = await call('terminal.send', {
                   ...target,

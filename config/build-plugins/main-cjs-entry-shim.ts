@@ -129,13 +129,13 @@ export function createMainCjsEntryShimPlugin(): Plugin {
   }
 }
 
-// Select before even the first static import of the desktop host (including preflight).
+// A literal CJS re-export makes Node's ESM loader read both bundles before the branch runs.
 export function createMainEntryShim(): string {
   return `${createInheritedOrcaIdentityDropBanner()}
-if (process.env.ORCA_REMOTE_ONLY === '1') {
-  module.exports = require('./remote-only.js')
-} else {
-  ${createMainCompileCacheEnableBanner()}module.exports = require('./${MAIN_RUNTIME_FILE_NAME}')
+const remoteOnly = process.env.ORCA_REMOTE_ONLY === '1'
+if (!remoteOnly) {
+  ${createMainCompileCacheEnableBanner()}
 }
+module.exports = require(remoteOnly ? './remote-only.js' : './${MAIN_RUNTIME_FILE_NAME}')
 `
 }

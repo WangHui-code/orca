@@ -20,6 +20,8 @@ This client starts on the host picker and connects only after selection. It uses
 
 ## Scope
 
-View remote bots, recent text chat and tasks, workspaces, terminal output and selected host settings. Use **Refresh** for changes. Send text to a chat or a line with Enter to a writable remote terminal when the host supplies a session fence or terminal incarnation. Commands run on that host. After an interrupted send, check the remote session before resending.
+View remote bots, recent text chat and tasks, workspaces, terminal output and selected host settings. Use **Refresh** to see new replies and output. A chat accepts text when the host supplies a session fence.
+
+When terminals have the same name, check the workspace path and choose the one marked **Writable**. Sending a line also sends Enter on that host. The client requires a running terminal with an incarnation ID. If the terminal exits, refreshing its output makes the view read only. After an interrupted send, check the remote session before resending.
 
 This first version shows bounded snapshots. It omits rich attachments, live streaming, task and settings edits, new workspaces and new processes. It has no local host, desktop preload, daemon, file picker, shell, browser, agent, model, tool or automation controls. The window reads bundled assets and its own pairing data. It does not scan projects or start a local Orca service.
