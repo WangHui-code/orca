@@ -1,5 +1,24 @@
 # Remote-only desktop
 
+## Windows x64 test installer
+
+Use a fresh checkout of `codex/remote-only-client` at the commit you want to test. Install Node.js 24 and the pnpm version pinned in `package.json` (12.18.0). From the repository root in PowerShell, run
+
+```powershell
+$env:ORCA_PNPM_GLOBAL_VIRTUAL_STORE = '0'
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm rebuild bun
+pnpm build:win:remote-only
+```
+
+The install step skips the full desktop's native postinstall. Use a separate checkout for ordinary desktop development. The first build needs network access for Electron and the Electron Builder tools. On Linux x64, use the same pnpm commands with `export ORCA_PNPM_GLOBAL_VIRTUAL_STORE=0` and Wine with 32-bit support on `PATH`. On a headless builder, run the last command under `xvfb-run -a`.
+
+Copy `dist/remote-only-win/orca-remote-windows-<version>-x64-setup.exe` to Windows and run it. This is an unsigned, per-user NSIS test build. Windows may warn about an unknown publisher. Launch **Orca Remote** from Start after installation. No environment variable is needed. Confirm that the host picker opens before connecting, then follow **Connect** below. To remove it, select **Orca Remote** under **Settings → Apps → Installed apps**.
+
+The command rebuilds the workspace packages and Electron Vite outputs from the checkout. It packages `main/remote-only.js` directly with the remote page and its Vite dependencies. It checks the packaged ASAR against the staged files and verifies the installer archive. The app has a separate identity, profile and shortcuts. It omits the local runtime, desktop preload, host installation hooks and updater. Rebuild and reinstall to test another revision.
+
+## Ordinary desktop build
+
 Build from this checkout with the Node and pnpm versions in `package.json`. With the workspace dependencies installed, run the following commands from the repository root.
 
 ```sh
@@ -8,7 +27,7 @@ pnpm exec electron-vite build
 ORCA_REMOTE_ONLY=1 pnpm exec electron .
 ```
 
-In PowerShell set `$env:ORCA_REMOTE_ONLY = '1'` before launching Electron. A packaged build that includes these changes takes the same environment variable. Only the exact value `1` enables the mode. Unset it and restart for the ordinary desktop. Launch the built desktop directly. Development launchers may start other services.
+In PowerShell set `$env:ORCA_REMOTE_ONLY = '1'` before launching Electron or the ordinary `Orca.exe` built from this branch with `pnpm build:win`. Only the exact value `1` enables the mode in the ordinary desktop. Quit, run `Remove-Item Env:ORCA_REMOTE_ONLY` and relaunch for normal desktop mode. The dedicated **Orca Remote** installer always starts the client. Launch the built desktop directly. Development launchers may start other services.
 
 ## Connect
 
