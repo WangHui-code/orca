@@ -1,5 +1,7 @@
 # Remote-only desktop
 
+[从官方 Orca 制作 remote-only Windows 客户端的最短路径（中文）](./remote-only-shortest-path.md)
+
 ## Remote management audit (1.4.330)
 
 This branch includes both main at `7fd8e5894` and the upstream `v1.4.330` tag at `7ab6a84d2`. The release branch supplies the version. Newer main changes to chat, announcements, localization and workspace deletion checks take precedence. The eight earlier remote-only commits retain their original history.
