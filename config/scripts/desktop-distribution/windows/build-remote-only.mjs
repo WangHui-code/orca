@@ -1,23 +1,28 @@
-import { deepStrictEqual } from 'node:assert'
+import { deepStrictEqual, ok } from 'node:assert'
+import { execFileSync } from 'node:child_process'
 import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync
 } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
 import { listPackage } from '@electron/asar'
 import { Arch, build, Platform } from 'electron-builder'
 import { assertNotDarkBuild } from '../../../dark-build-switches.cjs'
 import { applyWindowsInstallerArchiveFilter } from '../../../windows-package-architecture.cjs'
+import { resolve7zaPath } from '../../archives/seven-zip/resolve-7za-path.mjs'
 import { verifyProductionTestSeamsInTarget } from '../../desktop-build/output-contracts/verify-production-test-seams.mjs'
 import { verifyWindowsInstallerArchive } from './verify-windows-installer-archive.cjs'
 
 const root = resolve(import.meta.dirname, '../../../..')
 const output = join(root, 'out')
+const dist = join(root, 'dist/remote-only-win')
 const renderer = join(output, 'renderer')
 const entry = 'remote-only.html'
 // Chromium's native UI for the supported Orca locales, including regional variants.
@@ -88,27 +93,52 @@ function stageClient(appDir) {
   verifyProductionTestSeamsInTarget(appDir, 'Orca Remote')
 }
 
+async function verifyPortableZip(file, unpacked) {
+  const sevenZip = await resolve7zaPath()
+  execFileSync(sevenZip, ['t', '-tzip', file])
+  const asar = join('resources', 'app.asar')
+  const expected = readFileSync(join(unpacked, asar))
+  const archived = execFileSync(sevenZip, ['e', '-tzip', '-so', file, asar], {
+    maxBuffer: expected.length
+  })
+  ok(archived.equals(expected), 'Portable ZIP does not contain the verified remote-only ASAR')
+}
+
+const {
+  values: { portable }
+} = parseArgs({ options: { portable: { type: 'boolean' } } })
 assertNotDarkBuild([join(output, 'main'), renderer])
-applyWindowsInstallerArchiveFilter()
-const appDir = mkdtempSync(join(output, 'remote-only-win-'))
+if (!portable) {
+  applyWindowsInstallerArchiveFilter()
+}
+const staging = mkdtempSync(join(output, 'remote-only-win-'))
 try {
+  const appDir = join(staging, 'app')
+  mkdirSync(appDir)
   stageClient(appDir)
-  await build({
+  // Use a clean ZIP target. Electron Builder's "portable" target is an NSIS self-extractor.
+  const buildDir = portable ? join(staging, 'zip') : dist
+  const artifacts = await build({
     projectDir: root,
-    targets: Platform.WINDOWS.createTarget('nsis', Arch.x64),
+    targets: Platform.WINDOWS.createTarget(portable ? 'zip' : 'nsis', Arch.x64),
     publish: 'never',
     config: {
       appId: 'com.stablyai.orca.remote',
       directories: {
         app: appDir,
         buildResources: 'resources/build',
-        output: 'dist/remote-only-win'
+        output: buildDir
       },
       publish: null,
       electronLanguages,
       // npmRebuild: false still collects host dependencies from the workspace root.
       beforeBuild: async () => false,
       afterPack({ appOutDir }) {
+        deepStrictEqual(readdirSync(join(appOutDir, 'resources')), ['app.asar'])
+        deepStrictEqual(
+          readdirSync(appOutDir).filter((name) => /\.exe$/i.test(name)),
+          ['Orca Remote.exe']
+        )
         const archive = join(appOutDir, 'resources', 'app.asar')
         const packaged = listPackage(archive).map((path) => path.slice(1))
         deepStrictEqual(packaged.sort(), readdirSync(appDir, { recursive: true }).sort())
@@ -117,9 +147,13 @@ try {
           electronLanguages.map((language) => `${language}.pak`).sort()
         )
       },
-      win: { signExecutable: false },
+      win: {
+        signExecutable: false,
+        artifactName: portable
+          ? 'orca-remote-windows-${version}-${arch}-portable.${ext}'
+          : 'orca-remote-windows-${version}-${arch}-setup.${ext}'
+      },
       nsis: {
-        artifactName: 'orca-remote-windows-${version}-${arch}-setup.${ext}',
         differentialPackage: false,
         packElevateHelper: false,
         runAfterFinish: false
@@ -131,6 +165,15 @@ try {
       }
     }
   })
+  if (portable) {
+    const zip = artifacts.find((file) => file.endsWith('.zip'))
+    ok(zip, 'Missing remote-only portable ZIP')
+    await verifyPortableZip(zip, join(buildDir, 'win-unpacked'))
+    mkdirSync(dist, { recursive: true })
+    const destination = join(dist, basename(zip))
+    renameSync(zip, destination)
+    console.log(`Verified portable ZIP: ${destination}`)
+  }
 } finally {
-  rmSync(appDir, { recursive: true, force: true })
+  rmSync(staging, { recursive: true, force: true })
 }

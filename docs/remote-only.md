@@ -1,5 +1,31 @@
 # Remote-only desktop
 
+## Windows x64 portable ZIP
+
+Extract the entire `dist/remote-only-win/orca-remote-windows-<version>-x64-portable.zip` into a fresh folder you control. Open **Orca Remote.exe** at the root of that folder. Keep the DLLs, `locales` and `resources` beside it. No setup, administrator rights or `ORCA_REMOTE_ONLY` variable is required. The app opens on the remote desktop without connecting. Follow **Connect** below.
+
+The ZIP has no installer, uninstaller, updater, service, Start menu shortcut or app registration in the registry. The executable runs as the current user. Windows and Chromium can still record normal application activity. This build is unsigned and Windows may warn about the publisher. Native Windows launch and removal have not been tested.
+
+**Data stays with the Windows user.** The ZIP and the NSIS version use the same profile and single-instance lock. Close one before opening the other. Both are separate from the ordinary Orca desktop. Under `%APPDATA%\Orca Remote-remote-only\Partitions\remote-only`, Chromium stores saved host information in local storage and registered device keys in IndexedDB. Pairing codes stay in memory. Copying the extracted files to another PC does not transfer pairings.
+
+To upgrade, close the app and extract a new ZIP into an empty folder. To remove the program, close it and delete its extracted folder. This leaves saved pairings intact. To clear them for **both** editions, use **Settings → Remote hosts → Forget → Remove** for each host before quitting. Revoke the device on the host to end its authorization.
+
+To build just the ZIP, follow the checkout and dependency steps below and replace the final command with
+
+```powershell
+pnpm build:win:remote-only-portable
+```
+
+The portable command rebuilds the same packages, Vite output and trimmed x64 application as the installer. It builds a ZIP in a clean staging directory, checks its integrity and compares the archived `resources/app.asar` byte for byte with the staged application before moving the ZIP into `dist/remote-only-win/`. It leaves the installer and its `win-unpacked` directory untouched.
+
+### Portable build verification (1.4.214)
+
+The ZIP is 146,116,189 bytes (139.35 MiB). Its SHA-256 is `e88a61ffb0c176cd22ee2fec4b33cf15268647bf6cf387ad10ca72c0dbdc327d`. ZIP compression adds 49,604,294 bytes (51.40%) over the 96,511,895-byte setup file. The expanded payload is identical at 337,268,519 bytes (321.64 MiB). Rebuilding can change archive hashes.
+
+All 31 files matched both the original and rebuilt NSIS payloads byte for byte, including the x64 executable, 14 Chromium language packs and the 3,242,724-byte ASAR. The ASAR contains only the remote main entry, remote page and its assets, package metadata and license. The executable manifest requests `asInvoker`. The ZIP passed CRC checks and the extracted ASAR passed the two-host regression journey in hidden Linux Electron.
+
+Under Wine 11 and Xvfb, a CDP smoke check reached the remote landing page with the test-only flags `--no-sandbox --disable-gpu` and found no desktop preload API. Without these flags the GPU process exited with code 34 and the check could not confirm a ready page. The ZIP supplies neither flag. Keep the sandbox enabled in normal use.
+
 ## Windows x64 test installer
 
 Use a fresh checkout of `codex/remote-only-client` at the commit you want to test. Install Node.js 24 and the pnpm version pinned in `package.json` (12.18.0). From the repository root in PowerShell, run
@@ -115,7 +141,7 @@ pnpm exec electron-vite build
 ORCA_REMOTE_ONLY=1 pnpm exec electron .
 ```
 
-In PowerShell set `$env:ORCA_REMOTE_ONLY = '1'` before launching Electron or the ordinary `Orca.exe` built from this branch with `pnpm build:win`. Only the exact value `1` enables the mode in the ordinary desktop. Quit, run `Remove-Item Env:ORCA_REMOTE_ONLY` and relaunch for normal desktop mode. The dedicated **Orca Remote** installer always starts the client. Launch the built desktop directly. Development launchers may start other services.
+In PowerShell set `$env:ORCA_REMOTE_ONLY = '1'` before launching Electron or the ordinary `Orca.exe` built from this branch with `pnpm build:win`. Only the exact value `1` enables the mode in the ordinary desktop. Quit, run `Remove-Item Env:ORCA_REMOTE_ONLY` and relaunch for normal desktop mode. Both dedicated **Orca Remote** builds always start the client. Launch the built desktop directly. Development launchers may start other services.
 
 ## Connect
 
