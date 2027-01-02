@@ -44,7 +44,8 @@ export async function getOrCreatePendingWebDeviceKey(
   store: WebDeviceKeyStore,
   subtle: SubtleCrypto,
   id: string,
-  pairingRevision?: number
+  pairingRevision?: number,
+  signal?: AbortSignal
 ): Promise<WebDeviceKeyRecord> {
   const existing = await store.get(id)
   if (existing) {
@@ -62,6 +63,7 @@ export async function getOrCreatePendingWebDeviceKey(
     state: 'pending',
     ...(pairingRevision !== undefined ? { pairingRevision } : {})
   }
+  signal?.throwIfAborted()
   if (await store.add(record)) {
     return record
   }

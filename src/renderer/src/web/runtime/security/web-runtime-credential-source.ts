@@ -69,6 +69,7 @@ export type WebRuntimeCredentialEnvironment = {
 export function createWebRuntimeCredentialSource(args: {
   environment: WebRuntimeCredentialEnvironment
   support: KeyedWebDeviceKeySupport
+  signal?: AbortSignal
   store: WebDeviceKeyStore
   subtle: SubtleCrypto | null
   /** Durably replace the stored token with a placeholder once the key is active. */
@@ -96,6 +97,7 @@ export function createWebRuntimeCredentialSource(args: {
 
   const storedKeyPlan = async (keySubtle: SubtleCrypto): Promise<WebRuntimeAuthPlan> => {
     let existing = await store.get(recordId)
+    args.signal?.throwIfAborted()
     const recordRevision = existing?.pairingRevision ?? -Infinity
     // Why: another tab re-paired since this tab loaded; its key is not ours to use or delete.
     if (existing && recordRevision > environment.pairingRevision) {
@@ -126,7 +128,8 @@ export function createWebRuntimeCredentialSource(args: {
       store,
       keySubtle,
       recordId,
-      environment.pairingRevision
+      environment.pairingRevision,
+      args.signal
     )
     return {
       kind: 'migrate',
@@ -163,6 +166,7 @@ export function createWebRuntimeCredentialSource(args: {
         sessionKey = { key: plan.key, deviceId }
       } else {
         const record = await store.get(recordId)
+        args.signal?.throwIfAborted()
         if (!record || record.publicKeyB64 !== plan.key.publicKeyB64) {
           throw new Error('The device key changed while it was being registered')
         }

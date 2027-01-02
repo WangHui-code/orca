@@ -26,6 +26,12 @@ Orca Remote uses the desktop shell frame, 36 px header, 40 px app rail, collapsi
 - **Settings** at the foot of the rail opens **Remote hosts**. **Host settings** shows a read-only snapshot once connected. The host button in the header and the server segment in the status bar also open host management.
 - Until a host is verified, tasks and host settings are unavailable. There is no local host, project picker, file explorer, browser panel, process launcher, plugin theme, updater or desktop preload. Chat and terminal panes present text snapshots. There is no local fallback.
 
+## Windows x64 reconnect and key cleanup build (1.4.214)
+
+Compared with `24d15c0e`, the unsigned installer grew from 96,510,975 to 96,511,895 bytes (+920). Its SHA-256 is `8151b9edf15f695d420b8e90ddc4dd6c494314e2a41b10dbc0aa067c6656cf9b`. The expanded payload is 337,268,519 bytes. Both the ASAR (3,242,724 bytes) and the initial renderer JavaScript (974,579 bytes) grew by 214 bytes. The main entry is byte-identical. The payload still has 31 files and 14 Chromium language packs.
+
+The standalone journey below passed against the built entry and the ASAR extracted from the installer, both in hidden Linux Electron. Windows installation, execution and removal remain untested.
+
 ## Windows x64 desktop layout build (1.4.214)
 
 Compared with the trimmed client at `d0385ffd`, the unsigned setup file changed from 96,475,364 to 96,510,975 bytes (+35,611 bytes). Its SHA-256 changed from `bf463cb3c9cd4c0974545108303154398e17721985a26c4d3e6655988257ed3e` to `54723f9cff28a17f6a619f9e28fb46b668d4d05bd3053c9b289c999d60ca5281`. Rebuilding can change the installer hash.
@@ -129,8 +135,16 @@ Lists display up to 100 rows per page. Use Previous and Next for the rest of the
 
 ## Desktop regression checks
 
+After `pnpm build:packages` and `pnpm exec electron-vite build`, run this standalone journey on a Linux builder with Xvfb. It launches only the built remote entry with a disposable profile. It does not need the desktop E2E setup or a running Orca host.
+
+```sh
+ORCA_BACKGROUND_LAUNCH=1 timeout 75s xvfb-run -a pnpm exec tsx tests/e2e/golden-journeys/golden-remote-only.ts
+```
+
+The two encrypted fixtures accept the pairing code only until device registration. The journey checks fresh settings values before taking each screenshot. A small CDP screencast keeps the hidden renderer painting during clicks and screenshots. Frames are discarded. After automatic recovery, the fixture stalls the next handshake until **Reconnect** replaces it. The journey checks for one live connection, then reloads, signs in with saved keys, cancels a removal and verifies that the IndexedDB count falls from two to one to zero across removals and reloads.
+
 Use a clean test profile and two synthetic hosts with different names and the same bot and workspace IDs. Keep the window hidden under an isolated display with `ORCA_BACKGROUND_LAUNCH=1` and use Playwright CDP. Never enter real pairing data in test fixtures or screenshots.
 
 1. At 1120 × 760 and 720 × 480, check both system themes, collapse and restore the sidebar, and use the arrow keys on the rail. Verify that Tasks and Host settings cannot open before pairing. Check that a loopback offer is rejected and Escape leaves the form.
 2. Connect A and navigate from a bot to tasks and chats. With 1,200 chat summaries, page forward and back and open a chat. Verify text input goes to A. Check a read-only terminal and a writable one with the same title. Verify the latest output marker survives truncation and input disappears after exit and refresh.
-3. Switch to B while A has a pending read. Check that A's content and draft disappear, only one connection remains and the next refresh reads B. Interrupt B and allow automatic reconnection before trying the manual action. Reload, reconnect with the saved device key, cancel a removal, then remove each host. Verify that each removal clears only its own device key and disconnect leaves no open sockets.
+3. Switch to B while A has a pending read. Check that A's content and draft disappear, only one connection remains and the next refresh reads B. Interrupt B and allow automatic recovery. Interrupt it again and hold the automatic handshake open while clicking **Reconnect**. Reload, reconnect with the saved device key, cancel a removal, then remove each host. Verify that each removal clears only its own device key and disconnect leaves no open sockets.

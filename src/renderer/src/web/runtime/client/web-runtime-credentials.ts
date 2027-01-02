@@ -1,4 +1,5 @@
 import { readWebDeviceKeySupport } from '../security/web-device-key-support'
+import { createWebRuntimeUnauthorizedError } from './web-runtime-client-error'
 import {
   createIndexedDbWebDeviceKeyStore,
   createMemoryWebDeviceKeyStore,
@@ -13,7 +14,7 @@ import {
 import type { StoredWebRuntimeEnvironment } from '../../pairing/web-runtime-environment'
 
 let keyStore: WebDeviceKeyStore | null = null
-const sources = new Map<string, WebRuntimeCredentialSource>()
+const sources = new Map<string, { source: WebRuntimeCredentialSource; removal: AbortController }>()
 
 export async function forgetWebRuntimeCredential(
   environment: StoredWebRuntimeEnvironment
@@ -22,7 +23,10 @@ export async function forgetWebRuntimeCredential(
   if (!endpoint) {
     return
   }
-  sources.delete(credentialKey(environment, endpoint.publicKeyB64))
+  const key = credentialKey(environment, endpoint.publicKeyB64)
+  // Closing the socket doesn't cancel key generation or an in-flight registration.
+  sources.get(key)?.removal.abort(createWebRuntimeUnauthorizedError('device-revoked'))
+  sources.delete(key)
   if (!environment.sessionOnly) {
     const store = keyStore ?? createIndexedDbWebDeviceKeyStore(indexedDB)
     await store.remove(webDeviceKeyId(endpoint.publicKeyB64, environment.id))
@@ -47,7 +51,7 @@ export function webRuntimeCredentialFor(
   const cacheKey = credentialKey(environment, endpoint?.publicKeyB64)
   const existing = sources.get(cacheKey)
   if (existing) {
-    return existing
+    return existing.source
   }
   if (!endpoint) {
     throw new Error('No runtime endpoint is stored for this web client.')
@@ -64,6 +68,7 @@ export function webRuntimeCredentialFor(
     support === 'persistent' && typeof indexedDB !== 'undefined'
       ? createIndexedDbWebDeviceKeyStore(indexedDB)
       : createMemoryWebDeviceKeyStore()
+  const removal = new AbortController()
   const source = createWebRuntimeCredentialSource({
     environment: {
       environmentId: environment.id,
@@ -73,10 +78,11 @@ export function webRuntimeCredentialFor(
       storage: environment.sessionOnly ? 'session' : 'persisted'
     },
     support,
+    signal: removal.signal,
     store: keyStore,
     subtle: typeof crypto === 'undefined' ? null : crypto.subtle,
     ...callbacks
   })
-  sources.set(cacheKey, source)
+  sources.set(cacheKey, { source, removal })
   return source
 }

@@ -14,6 +14,7 @@ function sourceFor(args: {
   store: WebDeviceKeyStore
   deviceToken: string
   pairingRevision: number
+  signal?: AbortSignal
 }) {
   return createWebRuntimeCredentialSource({
     environment: {
@@ -25,6 +26,7 @@ function sourceFor(args: {
     },
     support: 'persistent',
     store: args.store,
+    signal: args.signal,
     subtle,
     forgetStoredToken: vi.fn(),
     forgetPairing: vi.fn()
@@ -51,6 +53,36 @@ async function openWith(source: WebRuntimeCredentialSource): Promise<string> {
     )
   )
 }
+
+it.each(['generation', 'registration'])(
+  'cannot restore a removed device key during %s',
+  async (phase) => {
+    const store = createMemoryWebDeviceKeyStore()
+    const removal = new AbortController()
+    const source = sourceFor({
+      store,
+      deviceToken: 'old-code',
+      pairingRevision: 1,
+      signal: removal.signal
+    })
+    const planning = Promise.resolve(source.nextPlan(true))
+    let operation: Promise<unknown> = planning
+    if (phase === 'registration') {
+      const plan = await planning
+      if (plan.kind !== 'migrate') {
+        throw new Error('Expected a migration plan')
+      }
+      operation = source.migrated(plan, 'keyed-1')
+    } else {
+      // Let the initial lookup finish so removal races creation of the pending record.
+      expect(await store.get('host-key|env-1')).toBeUndefined()
+    }
+    removal.abort()
+    await store.remove('host-key|env-1')
+    await expect(operation).rejects.toBe(removal.signal.reason)
+    expect(await store.get('host-key|env-1')).toBeUndefined()
+  }
+)
 
 describe('a migrated pairing whose code is already forgotten', () => {
   const pairing = { deviceToken: 'migrated:keyed-1', pairingRevision: 1 }
