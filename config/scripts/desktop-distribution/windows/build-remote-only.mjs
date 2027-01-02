@@ -73,6 +73,19 @@ function stageClient(appDir) {
     if (!chunk || (chunk.isEntry && key !== entry)) {
       throw new Error(`Unexpected remote-only renderer dependency: ${key}`)
     }
+    // A shared desktop startup chunk can otherwise pull in entire lazy pages.
+    for (const lazy of chunk.dynamicImports ?? []) {
+      if (
+        key !== entry ||
+        !(
+          lazy === 'src/remote-only/HostSessions.tsx' ||
+          /^_WebConnect-[\w-]+\.js$/.test(lazy) ||
+          lazy === 'src/web/pairing/WebConnect.tsx'
+        )
+      ) {
+        throw new Error(`Unexpected remote-only lazy dependency: ${key} → ${lazy}`)
+      }
+    }
     for (const dependency of [...(chunk.imports ?? []), ...(chunk.dynamicImports ?? [])]) {
       chunks.add(dependency)
     }

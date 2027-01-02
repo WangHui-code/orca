@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState } from 'react'
 import { Plus, Server } from 'lucide-react'
 import { SettingsGroup } from '@/components/settings/section-layout/SettingsGroup'
+import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import type { RemoteHosts } from './remote-hosts'
 
@@ -12,6 +13,8 @@ export type HostControls = {
   entries: Host[]
   selected?: Host
   status: string
+  version?: string
+  rename: RemoteHosts['rename']
   error: string
   pairing: boolean
   add: () => void
@@ -31,6 +34,9 @@ export function HostManager({
   resume: () => void
 }): React.JSX.Element {
   const [removing, setRemoving] = useState<string>()
+  const [editing, setEditing] = useState<string>()
+  const [name, setName] = useState('')
+  const [error, setError] = useState('')
   if (hosts.pairing) {
     return (
       <SettingsGroup
@@ -85,9 +91,56 @@ export function HostManager({
               <p className="text-xs text-muted-foreground">
                 {current && <span role="status">{hosts.status} · </span>}
                 {host.saved ? 'Saved' : 'Session only'}
+                {current && hosts.version && <span> · Orca {hosts.version}</span>}
               </p>
             </div>
-            {removing === host.id ? (
+            {editing === host.id ? (
+              <form
+                className="flex w-full flex-wrap items-center gap-2"
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    setEditing(undefined)
+                  }
+                }}
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  try {
+                    hosts.rename(host.id, name)
+                    setEditing(undefined)
+                  } catch {
+                    setError('Could not save this name. Check storage and try again.')
+                  }
+                }}
+              >
+                <Input
+                  className="min-w-32 flex-1"
+                  autoFocus
+                  aria-label="Name on this device"
+                  value={name}
+                  maxLength={100}
+                  onChange={(event) => setName(event.target.value)}
+                />
+                <Button
+                  size="sm"
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setEditing(undefined)}
+                >
+                  Cancel
+                </Button>
+                <Button size="sm" type="submit" disabled={!name.trim()}>
+                  Save
+                </Button>
+                <p className="w-full text-xs text-muted-foreground">
+                  Changes the name on this device only.
+                </p>
+                {error && (
+                  <p role="alert" className="text-xs text-destructive">
+                    {error}
+                  </p>
+                )}
+              </form>
+            ) : removing === host.id ? (
               <div
                 className="flex w-full flex-wrap items-center gap-2"
                 onKeyDown={(event) => {
@@ -125,7 +178,26 @@ export function HostManager({
                 >
                   {current ? (connected ? 'Open' : 'Reconnect') : connected ? 'Switch' : 'Connect'}
                 </Button>
-                <Button size="sm" variant="ghost" onClick={() => setRemoving(host.id)}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setRemoving(undefined)
+                    setEditing(host.id)
+                    setName(host.name)
+                    setError('')
+                  }}
+                >
+                  Rename
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setEditing(undefined)
+                    setRemoving(host.id)
+                  }}
+                >
                   Forget
                 </Button>
               </div>

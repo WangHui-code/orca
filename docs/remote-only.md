@@ -1,5 +1,37 @@
 # Remote-only desktop
 
+## Remote management audit (1.4.330)
+
+This branch includes both main at `7fd8e5894` and the upstream `v1.4.330` tag at `7ab6a84d2`. The release branch supplies the version. Newer main changes to chat, announcements, localization and workspace deletion checks take precedence. The eight earlier remote-only commits retain their original history.
+
+| Priority | Desktop capability and earlier gap                                                 | Remote-only behavior in this build                                                                                                                                                                                                | Remaining scope                                                                                                                                |
+| -------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| P0       | Server management lacked rename, version visibility and specific recovery guidance | Rename a saved or session-only host on this device. The connected row shows its version when reported. The status distinguishes replacement, incompatibility and access refusal.                                                  | One verified host at a time. No cross-host dashboard, re-pair in place, automatic connect at startup, SSH provisioning or remote installation. |
+| P0       | A workspace exposed terminals alone                                                | **Sessions** reads the selected workspace's chat tabs via `session.tabs.list`. Unpublished, mismatched and unverifiable snapshots are refused. Withdrawn chats, files and browsers are excluded. Viewer-only tabs stay read only. | No tab mutation, session creation or resumption of closed processes.                                                                           |
+| P0       | A chat exposed only its last page and required manual refresh                      | **Older messages** replaces the current 60-item page using the host journal cursor. **Latest messages** returns to the tail with the draft intact. Only a writable tail can send.                                                 | Text only. No attachments, history-wide search, journal streaming or automatic send retries.                                                   |
+| P0       | An incomplete terminal inventory could hide another matching handle                | A truncated host-wide list cannot grant write access. Handles are checked across workspaces before filtering. Output remains bounded, and input still requires the original incarnation and a running terminal.                   | No new shell, PTY attachment, layout mutation or terminal process controls.                                                                    |
+| P1       | Bot workers and attention state were missing                                       | The sidebar shows paused, deleting and reported needs-you states. **Workers** shows the host's work records, progress, workspace and PR number where available.                                                                   | Upstream has added bot moves and team roles. Moves, access changes, agent launching and connector setup remain outside this client.            |
+| P1       | Task rows led directly to a chat and omitted later closed pages                    | **Tasks** supports older closed pages, detail, completion criteria, questions, wait and close notes, and a link to the associated chat when still present.                                                                        | No editing, assignment, answering or snoozing.                                                                                                 |
+| P1       | Large lists were difficult to navigate                                             | Filter bots, workspaces, chats, workers, tasks, sessions and terminals within the loaded results. Workspace and terminal requests ask for up to 1,000 rows. The host may return fewer. The UI pages at 100.                       | No remote indexing or search across hosts.                                                                                                     |
+| P1       | Settings showed only three fields and no update hints                              | **Host settings** adds the verified host version, platform, workspace status, live tab count and last update state via `updater.getStatus` when advertised. Missing support stays explicit.                                       | No update check, download, install, desktop updater or settings writes.                                                                        |
+
+Only the selected, verified socket may handle RPCs. Each session is bound to its connection epoch and runtime ID. Responses for a different runtime are rejected. The sidebar, draft, result pages, filters and refresh timer are discarded on host changes. **Auto-refresh** is opt-in on the latest chat and terminal output. It schedules a new snapshot five seconds after a successful read and stops on send, read failure, history navigation or leaving the view. A write never repeats automatically.
+
+The new desktop startup grouping initially made 1,497 chunks reachable from the remote page. Registering the remote entry with the secondary windows restores separate lazy dependencies. Packaging rejects additional lazy pages. This keeps desktop features out of the dedicated ASAR while preserving the shared rail, sidebar, settings layout and themes.
+
+### Windows x64 verification (1.4.330)
+
+These unsigned artifacts are in `dist/remote-only-win/`. Changes are in bytes relative to the previously verified 1.4.214 installer at `755792a5` and ZIP at `3ff6de6f`. A rebuild may have a different archive hash.
+
+| Artifact                                       |       Bytes |  Change | SHA-256                                                            |
+| ---------------------------------------------- | ----------: | ------: | ------------------------------------------------------------------ |
+| `orca-remote-windows-1.4.330-x64-setup.exe`    |  96,568,564 | +56,669 | `c89d1703abf1d58dac32c03767e7ccca8c125860f483c480e549f5bca0f708cf` |
+| `orca-remote-windows-1.4.330-x64-portable.zip` | 146,181,163 | +64,974 | `1f92d4f509a378eb85be00b1b36e179148aef9c51054085182049da725253997` |
+
+The extracted NSIS, ZIP and `win-unpacked` match byte for byte across all 31 files (337,504,955 bytes, +236,436). Only the executable and `resources/app.asar` differ from the old ZIP. The ASAR is 3,479,160 bytes, SHA-256 `ce9b50cf360e07007591ad4e1b49c7cc98dbbeabae4bc464513002fdf4d44982`. It starts `main/remote-only.js` and contains 30 renderer files. Initial JavaScript increased from 974,579 to 1,182,224 bytes. The full remote graph has 26 chunks (1,362,710 JS bytes). The build retains 14 Chromium language packs and no desktop translation catalogs, preload or updater helper.
+
+The built entry and packaged ASAR each passed the two-host journey under hidden Linux Electron. The fixture covers paging through 1,200 chat summaries, filtering, history and pending drafts, opt-in refresh, sending, worker progress, task details, workspace viewer restrictions, a bounded terminal tail and exit, host update capability differences, rename persistence, reconnection and key cleanup. Windows installation, native execution and uninstall are left to the user.
+
 ## Windows x64 portable ZIP
 
 Extract the entire `dist/remote-only-win/orca-remote-windows-<version>-x64-portable.zip` into a fresh folder you control. Open **Orca Remote.exe** at the root of that folder. Keep the DLLs, `locales` and `resources` beside it. No setup, administrator rights or `ORCA_REMOTE_ONLY` variable is required. The app opens on the remote desktop without connecting. Follow **Connect** below.
@@ -47,8 +79,8 @@ The command rebuilds the workspace packages and Electron Vite outputs from the c
 
 Orca Remote uses the desktop shell frame, 36 px header, 40 px app rail, collapsible left sidebar, workspace card, status bar and built-in light and dark themes. It follows the system appearance. The native window frame remains visible. The app uses the desktop landing brand, rail buttons and keyboard navigation, sidebar card geometry and Settings groups without mounting the desktop store or window controls.
 
-- **Workspaces** opens the sidebar. Select a bot for **Chats** or a workspace for its **Terminals**. **All terminals** lists terminals across the selected host. Use the header arrow to go back and the sidebar button to hide or show the list.
-- **Tasks** opens a full-width page for the selected bot or asks you to choose a bot. Switch between **Chats** and **Tasks** in the pane header.
+- **Workspaces** opens the sidebar. Select a bot for **Chats**, **Tasks** or **Workers**, or a workspace for **Terminals** and **Sessions**. **All terminals** lists terminals across the selected host. Use the header arrow to go back and the sidebar button to hide or show the list.
+- **Tasks** opens a full-width page for the selected bot or asks you to choose a bot. Switch between **Chats**, **Tasks** and **Workers** in the pane header.
 - **Settings** at the foot of the rail opens **Remote hosts**. **Host settings** shows a read-only snapshot once connected. The host button in the header and the server segment in the status bar also open host management.
 - Until a host is verified, tasks and host settings are unavailable. There is no local host, project picker, file explorer, browser panel, process launcher, plugin theme, updater or desktop preload. Chat and terminal panes present text snapshots. There is no local fallback.
 
@@ -153,11 +185,11 @@ A fresh profile opens the desktop landing page. Saved hosts appear in Settings o
 
 ## Scope
 
-View remote bots, recent text chat and tasks, workspaces, terminal output and selected host settings. Use **Refresh** to see new replies and output. A chat accepts text when the host supplies a session fence.
+View remote bots, text chats, tasks, worker progress, workspace sessions, terminal output and selected host settings. Use **Refresh** or enable **Auto-refresh** to see new replies and output. Sending text requires a writable chat at the latest page and a session fence from the host.
 
 When terminals have the same name, check the workspace path and choose the one marked **Writable**. Sending a line also sends Enter on that host. The client requires a running, writable terminal with a unique handle and an incarnation ID. A duplicate handle stays unavailable even if the workspace filter hides the other match. If the terminal exits, refreshing its output makes the view read only. After an interrupted send, check the remote session before resending.
 
-Lists display up to 100 rows per page. Use Previous and Next for the rest of the returned snapshot. Chat requests take the last 60 items. Terminal snapshots keep the newest 120 lines within 65,536 UTF-16 code units and indicate partial results. It omits rich attachments, live streaming, task and settings edits, new workspaces and new processes. It has no local host, desktop preload, daemon, file picker, shell, browser, agent, model, tool or automation controls. The window reads bundled assets and its own pairing data. It does not scan projects or start a local Orca service.
+Lists display up to 100 rows per page. Use Previous and Next for the rest of the returned snapshot. Chat requests take up to 60 items per page. Terminal snapshots keep the newest 120 lines within 65,536 UTF-16 code units and indicate partial results. It omits rich attachments, live streaming, task and settings edits, new workspaces and new processes. It has no local host, desktop preload, daemon, file picker, shell, browser, agent, model, tool or automation controls. The window reads bundled assets and its own pairing data. It does not scan projects or start a local Orca service.
 
 ## Desktop regression checks
 
@@ -166,6 +198,8 @@ After `pnpm build:packages` and `pnpm exec electron-vite build`, run this standa
 ```sh
 ORCA_BACKGROUND_LAUNCH=1 timeout 75s xvfb-run -a pnpm exec tsx tests/e2e/golden-journeys/golden-remote-only.ts
 ```
+
+After building the installer, append `--packaged` to the journey command to run against `dist/remote-only-win/win-unpacked/resources/app.asar` in the same isolated Linux harness.
 
 The two encrypted fixtures accept the pairing code only until device registration. The journey checks fresh settings values before taking each screenshot. A small CDP screencast keeps the hidden renderer painting during clicks and screenshots. Frames are discarded. After automatic recovery, the fixture stalls the next handshake until **Reconnect** replaces it. The journey checks for one live connection, then reloads, signs in with saved keys, cancels a removal and verifies that the IndexedDB count falls from two to one to zero across removals and reloads.
 

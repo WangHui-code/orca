@@ -30,7 +30,7 @@ const STARTUP_LAZY_ROOTS = [
 ]
 
 // These windows never load App, so their own lazy features must not pull in the main window's.
-const SECONDARY_WINDOWS = ['popout', 'space', 'pet-window']
+const SECONDARY_WINDOWS = ['popout', 'space', 'pet-window', 'remote-only']
 
 // V8 keeps machine code for a whole script's top level once a long loop there gets hot (2 MB for App's).
 const HOT_TOP_LEVEL_MODULE = '/node_modules/fflate/'

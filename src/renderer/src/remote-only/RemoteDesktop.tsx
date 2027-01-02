@@ -34,16 +34,21 @@ const railIcon = {
 } as const
 
 function sessionKey(page: Page): string {
+  if (page.kind === 'Task') {
+    return JSON.stringify([page.kind, page.botId, page.uid])
+  }
   if ('botId' in page) {
     return `${page.kind}:${page.botId}`
   }
   switch (page.kind) {
     case 'Terminal':
       return JSON.stringify([page.kind, page.handle, page.incarnation])
+    case 'Sessions':
+      return `Sessions:${page.workspaceId}`
     case 'Terminals':
       return `Terminals:${page.workspaceId ?? ''}`
     case 'Chat':
-      return `Chat:${page.sessionId}`
+      return JSON.stringify([page.kind, page.sessionId, page.readOnly])
     default:
       return page.kind
   }
@@ -61,9 +66,12 @@ export function RemoteDesktop({
   const [focusIndex, setFocusIndex] = useState(0)
   const page = hosts.pairing ? manager : path.at(-1)!
   const settings = page.kind === 'Hosts' || page.kind === 'Settings'
-  const tasks = page.kind === 'Tasks' || (page.kind === 'Bots' && page.forTasks === true)
+  const tasks =
+    page.kind === 'Tasks' ||
+    page.kind === 'Task' ||
+    (page.kind === 'Bots' && page.forTasks === true)
   const bot = path.find((p) => 'botId' in p)
-  const workspace = path.find((p) => p.kind === 'Terminals')
+  const workspace = path.find((p) => p.kind === 'Terminals' || p.kind === 'Sessions')
   const disabled = sending || hosts.pairing
   const showList = sidebar && !tasks
   const showHosts = () => {
@@ -77,7 +85,13 @@ export function RemoteDesktop({
   const openTasks = () =>
     setPath(bot ? [home, { ...bot, kind: 'Tasks' }] : [home, { kind: 'Bots', forTasks: true }])
   const open = (next: Page) => {
-    if (next.kind === 'Tasks' || next.kind === 'Chats') {
+    if (
+      next.kind === 'Tasks' ||
+      next.kind === 'Chats' ||
+      next.kind === 'Workers' ||
+      next.kind === 'Sessions' ||
+      next.kind === 'Terminals'
+    ) {
       setPath([home, next])
     } else {
       setPath([...path, next])

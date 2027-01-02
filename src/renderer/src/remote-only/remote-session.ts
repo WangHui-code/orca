@@ -13,6 +13,10 @@ const methods = [
   'bots.list',
   'bots.chats',
   'bots.items.owner.list',
+  'bots.items.owner.show',
+  'bots.work.list',
+  'session.tabs.list',
+  'updater.getStatus',
   'agentSession.history',
   'agentSession.send',
   'worktree.list',
@@ -30,16 +34,20 @@ export function remoteSession(
   }
 ) {
   const epoch = client.connectionEpoch
+  const runtimeId = client.statusOwner?.read().status?.runtimeId
   const current = () => {
     const snapshot = client.statusOwner?.read()
     if (
       client.connectionEpoch !== epoch ||
       snapshot?.verification !== 'verified' ||
       snapshot.transport !== 'ready' ||
+      !snapshot.status ||
+      snapshot.status.runtimeId !== runtimeId ||
       !verifyRemotePairingRuntimeStatus(snapshot.status).ok
     ) {
       throw new Error('Remote host disconnected. Reconnect to continue.')
     }
+    return snapshot.status
   }
   async function call<M extends Method>(
     method: M,
@@ -59,10 +67,14 @@ export function remoteSession(
     if (!response.ok) {
       throw new Error(response.error.message)
     }
+    if (response._meta.runtimeId !== runtimeId) {
+      throw new Error('The remote host changed. Reconnect to continue.')
+    }
     return response.result as RpcResultByMethod[M]
   }
   return {
     call,
+    status: current,
     async sendMessage(sessionId: string, expectedRuntimeFence: number, text: string) {
       const result = await call(
         'agentSession.send',

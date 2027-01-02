@@ -45,19 +45,30 @@ function RemoteHome(): React.JSX.Element {
     status?.verification === 'verified' && status.transport === 'ready'
       ? verifyRemotePairingRuntimeStatus(status.status)
       : null
+  const blocked = status?.blockedReason
   const state = verified?.ok
     ? 'Connected'
     : verified
       ? verified.message
       : status?.verification === 'blocked'
-        ? 'Access denied. Pair again or check the host version.'
+        ? blocked === 'incompatible'
+          ? 'Incompatible versions. Check for updates on both devices.'
+          : blocked === 'server-replaced'
+            ? 'Server replaced. Verify the host and pair again.'
+            : 'Access denied. Check the host and pair again.'
         : status?.verification === 'unavailable' || status?.transport === 'disconnected'
           ? 'Disconnected'
           : 'Connecting…'
   const client = verified?.ok && selected ? active?.client : undefined
   return (
     <RemoteDesktop
-      key={`${active?.id}:${client?.connectionEpoch}`}
+      key={JSON.stringify([
+        active?.id,
+        client?.connectionEpoch,
+        verified?.ok && verified.runtimeStatus.runtimeId
+      ])}
+      version={verified?.ok ? verified.runtimeStatus.appVersion : undefined}
+      rename={(id, name) => hosts.rename(id, name)}
       client={client}
       selected={selected}
       status={selected ? state : 'Disconnected'}

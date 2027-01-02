@@ -11,9 +11,13 @@ import { detachedDesktopSession } from '../../../config/scripts/test-runtime/env
 import { E2EEChannel } from '../../../src/main/runtime/rpc/mobile/e2ee/e2ee-channel'
 import { DEVICE_KEY_RUNTIME_CAPABILITY } from '#shared/remote-runtime/pairing/device-key-capability'
 import { verifyDeviceProof } from '#shared/remote-runtime/pairing/device-key-proof'
+import { REMOTE_SERVER_UPDATE_CAPABILITY } from '#shared/remote-runtime/host-catalog/remote-server-update'
 import { RUNTIME_PROTOCOL_VERSION } from '#shared/remote-runtime/protocol/protocol-version'
 
+import { sessions } from './remote-only-sessions'
+
 async function startHost(name: string) {
+  const read = sessions(name)
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
   await once(server, 'listening')
   const address = server.address()
@@ -64,7 +68,12 @@ async function startHost(name: string) {
             liveTabCount: 0,
             liveLeafCount: 0,
             runtimeProtocolVersion: RUNTIME_PROTOCOL_VERSION,
-            capabilities: [DEVICE_KEY_RUNTIME_CAPABILITY]
+            appVersion: '1.4.329',
+            hostPlatform: 'linux',
+            capabilities:
+              name === 'Alpha'
+                ? [DEVICE_KEY_RUNTIME_CAPABILITY, REMOTE_SERVER_UPDATE_CAPABILITY]
+                : [DEVICE_KEY_RUNTIME_CAPABILITY]
           }
           break
         case 'pairing.registerDeviceKey':
@@ -101,9 +110,19 @@ async function startHost(name: string) {
           }
           break
         default:
-          throw new Error('Unexpected remote method')
+          result = read(method, params)
       }
-      reply(JSON.stringify({ id, ok: true, result, _meta: { runtimeId: name } }))
+      const respond = () =>
+        reply(JSON.stringify({ id, ok: true, result, _meta: { runtimeId: name } }))
+      if (method === 'agentSession.history') {
+        setTimeout(() => {
+          if (ws.readyState === ws.OPEN) {
+            respond()
+          }
+        }, 90)
+      } else {
+        respond()
+      }
     })
     ws.on('message', (data: Buffer, binary) =>
       channel.handleRawMessage(binary ? data : data.toString())
@@ -169,8 +188,9 @@ async function replay(page: Page, a: Awaited<ReturnType<typeof startHost>>, b: t
   const row = (name: string) =>
     page.locator('[data-settings-row]').filter({ has: page.getByText(name, { exact: true }) })
   const connected = async (host: typeof a) => {
-    await page.getByText(`Bot ${host.name}`, { exact: true }).waitFor()
-    await page.getByText(`Workspace ${host.name}`, { exact: true }).waitFor()
+    const remoteName = host.name
+    await page.getByText(`Bot ${remoteName}`, { exact: true }).waitFor()
+    await page.getByText(`Workspace ${remoteName}`, { exact: true }).waitFor()
     await expect
       .poll(() => [a.server.clients.size, b.server.clients.size])
       .toEqual(host === a ? [1, 0] : [0, 1])
@@ -192,6 +212,11 @@ async function replay(page: Page, a: Awaited<ReturnType<typeof startHost>>, b: t
     await main.getByText(`${host.name} snapshot 2`, { exact: true }).waitFor()
     await expect(main.getByText('codex', { exact: true })).toBeVisible()
     await expect(main.getByText('Enabled', { exact: true })).toBeVisible()
+    await expect(
+      main.getByText(host === a ? 'Update available · 1.4.330' : 'Not reported by this host', {
+        exact: true
+      })
+    ).toBeVisible()
     console.log(`Settings RPC and refresh passed for ${host.name}`)
     const screenshot = await page.screenshot({ timeout: 5000, scale: 'css' })
     assert.equal(screenshot.readUInt32BE(16), 1120)
@@ -202,11 +227,79 @@ async function replay(page: Page, a: Awaited<ReturnType<typeof startHost>>, b: t
       .getByRole('button', { name: 'Remote hosts' })
       .click()
   }
+  const main = page.getByRole('main')
+  const input = page.getByLabel('Remote input')
+  const text = (value: string) => main.getByText(value, { exact: true })
+  const message = (value: string) => main.getByRole('article').filter({ hasText: value })
+  const open = async (label: string) => page.getByText(label, { exact: true }).click()
   await pair(a)
+  await open('Bot Alpha')
+  await main.getByRole('button', { name: 'Next' }).click()
+  await text('Discussion 100').waitFor()
+  await main.getByRole('button', { name: 'Previous' }).click()
+  await page.getByLabel('Filter chats').fill('discussion 1199')
+  await expect(text('Discussion 1199')).toBeVisible()
+  await expect(text('Discussion 0')).toHaveCount(0)
+  await page.getByLabel('Filter chats').fill('')
+  await open('Discussion 0')
+  await message('Latest on Alpha').waitFor()
+  await button('Auto-refresh').click()
+  await message('Fresh reply').waitFor()
+  await button('Stop auto-refresh').click()
+  await input.fill('Hello Alpha')
+  await button('Older messages').click()
+  await message('Earlier answer').waitFor()
+  await expect(input).toHaveCount(0)
+  await button('Latest messages').click()
+  await expect(input).toHaveValue('Hello Alpha')
+  await button('Send').click()
+  await message('Delivered on Alpha').waitFor()
+  await button('Back').click()
+  await button('Workers').click()
+  await main.getByText('Compiling on Alpha').waitFor()
+  await main.getByRole('button', { name: 'Tasks', exact: true }).click()
+  await button('Older closed tasks').click()
+  await main.getByText('Archived work').waitFor()
+  await button('Current tasks').click()
+  await open('#3 · Check release')
+  await text('All checks pass').waitFor()
+  await button('Open chat').click()
+  await message('Delivered on Alpha').waitFor()
+  await page.setViewportSize({ width: 720, height: 480 })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await open('Workspace Alpha')
+  await button('Sessions').click()
+  await text('Workspace conversation').waitFor()
+  await expect(main.getByText(/Filtered browser|Filtered file/)).toHaveCount(0)
+  await open('Workspace conversation')
+  await message('Delivered on Alpha').waitFor()
+  await expect(input).toHaveCount(0)
+  await button('Back').click()
+  await button('Terminals').click()
+  await main.getByRole('button', { name: /Shell.*Read only/ }).click()
+  await expect(main.locator('pre')).toContainText('Output on Alpha')
+  await expect(input).toHaveCount(0)
+  await button('Back').click()
+  await main.getByRole('button', { name: /Shell.*Writable/ }).click()
+  await expect(main.locator('pre')).toContainText('Output on Alpha')
+  assert.equal((await main.locator('pre').innerText()).length, 65536)
+  await input.fill('fixture input')
+  await button('Send').click()
+  await expect(main.locator('pre')).toContainText('Exited')
+  await expect(input).toHaveCount(0)
+  await page.setViewportSize({ width: 1120, height: 760 })
+  await page.emulateMedia({ colorScheme: 'light' })
+  console.log(
+    'Paging, filtered chat, history, send, workers, tasks, workspace sessions and fenced terminal passed'
+  )
   await settings(a)
   await pair(b)
   await settings(b)
   assert.equal(await keyCount(page), 2)
+  await row(b.name).getByRole('button', { name: 'Rename' }).click()
+  await page.getByLabel('Name on this device').fill('Beta renamed')
+  await button('Save').click()
+  const alias = 'Beta renamed'
   await row(a.name).getByRole('button', { name: 'Switch' }).click()
   await connected(a)
   const previous = a.keyed()
@@ -221,22 +314,26 @@ async function replay(page: Page, a: Awaited<ReturnType<typeof startHost>>, b: t
   console.log('Manual reconnect replaced stalled automatic handshake')
   await page.reload()
   await expect(row(a.name)).toContainText('Saved')
-  await expect(row(b.name)).toContainText('Saved')
+  await expect(row(alias)).toContainText('Saved')
   await expect.poll(() => a.server.clients.size).toBe(0)
   assert.equal(await keyCount(page), 2)
-  await row(b.name).getByRole('button', { name: 'Connect', exact: true }).click()
+  await row(alias).getByRole('button', { name: 'Connect', exact: true }).click()
   await connected(b)
   await button('Settings').click()
   const remove = async (host: typeof a, action: 'Cancel' | 'Remove', expected: number) => {
-    await row(host.name).getByRole('button', { name: 'Forget' }).click()
-    await row(host.name).getByRole('button', { name: action }).click()
+    await row(host === b ? alias : host.name)
+      .getByRole('button', { name: 'Forget' })
+      .click()
+    await row(host === b ? alias : host.name)
+      .getByRole('button', { name: action })
+      .click()
     await expect.poll(() => keyCount(page)).toBe(expected)
   }
   await remove(a, 'Cancel', 2)
   await remove(b, 'Remove', 1)
   await expect.poll(() => b.server.clients.size).toBe(0)
   await page.reload()
-  await expect(row(b.name)).toHaveCount(0)
+  await expect(row(alias)).toHaveCount(0)
   await row(a.name).getByRole('button', { name: 'Connect', exact: true }).click()
   await connected(a)
   await button('Settings').click()
@@ -260,7 +357,11 @@ async function main() {
         `--user-data-dir=${join(profile, 'profile')}`,
         '--host-resolver-rules=MAP fixture.test 127.0.0.1',
         '--no-proxy-server',
-        resolve('out/main/remote-only.js')
+        resolve(
+          process.argv.includes('--packaged')
+            ? 'dist/remote-only-win/win-unpacked/resources/app.asar'
+            : 'out/main/remote-only.js'
+        )
       ],
       env: {
         ...process.env,

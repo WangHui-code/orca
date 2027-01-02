@@ -46,7 +46,12 @@ it('will not deliver a queued command after a connection changes, or forward a l
     'terminal.create',
     'settings.update',
     'worktree.create',
-    'browser.open'
+    'browser.open',
+    'session.tabs.openFile',
+    'bots.items.owner.status',
+    'updater.check',
+    'updater.download',
+    'updater.install'
   ]) {
     await expect(Reflect.apply(session.call, undefined, [method, {}])).rejects.toThrow(
       'Unavailable in remote-only mode'
@@ -154,4 +159,71 @@ it('does not open an ambiguous handle hidden by the workspace filter or enable i
   const output = await readPage(session, page, signal)
   expect(output.rows[0].detail).toBe('done')
   expect(output.send).toBeUndefined()
+})
+
+it('rejects another runtime’s response on an otherwise unchanged connection', async () => {
+  const session = remoteSession({
+    connectionEpoch: 1,
+    statusOwner,
+    async call() {
+      return { id: '1', ok: true, result: { bots: [] }, _meta: { runtimeId: 'other' } }
+    }
+  })
+  await expect(session.call('bots.list', undefined)).rejects.toThrow('The remote host changed')
+})
+
+it('never enables a writer from an incomplete host-wide terminal inventory', async () => {
+  const session = remoteSession({
+    connectionEpoch: 1,
+    statusOwner,
+    async call() {
+      return {
+        id: '1',
+        ok: true,
+        result: {
+          truncated: true,
+          terminals: [
+            {
+              handle: 'build',
+              connected: true,
+              writable: true,
+              incarnationId: 'current',
+              worktreePath: '/fixture'
+            }
+          ]
+        },
+        _meta: { runtimeId: 'a' }
+      }
+    }
+  })
+  const { rows } = await readPage(session, { kind: 'Terminals' }, new AbortController().signal)
+  expect(rows[0].open).toMatchObject({ kind: 'Terminal', writable: false })
+})
+
+it('refuses a workspace snapshot that changed targets or lost chat authority', async () => {
+  for (const snapshot of [
+    { worktree: 'other' },
+    { worktree: 'project', agentSessionsUnverifiable: true },
+    { worktree: 'project', publicationEpoch: 'none' }
+  ]) {
+    const session = remoteSession({
+      connectionEpoch: 1,
+      statusOwner,
+      async call() {
+        return {
+          id: '1',
+          ok: true,
+          result: { ...snapshot, tabs: [{ type: 'agent-session', sessionId: 'stray' }] },
+          _meta: { runtimeId: 'a' }
+        }
+      }
+    })
+    await expect(
+      readPage(
+        session,
+        { kind: 'Sessions', workspaceId: 'project', title: 'Project' },
+        new AbortController().signal
+      )
+    ).rejects.toThrow('Workspace sessions are unavailable')
+  }
 })

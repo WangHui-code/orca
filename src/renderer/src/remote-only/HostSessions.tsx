@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useState } from 'react'
 import {
   Bot,
   ChevronDown,
@@ -16,108 +16,19 @@ import { Input } from '@/components/ui/input'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/class-names'
 import type { WebRuntimeClient } from '../web/runtime/client/web-runtime-client'
-import { remoteSession } from './remote-session'
-import { readPage, type Content, type Page } from './session-pages'
+import { usePage } from './use-page'
+import type { Page } from './session-pages'
 import { errorMessage } from '#shared/errors/error-message'
 
-const rowsPerPage = 100
 const bots: Page = { kind: 'Bots' }
 const workspaces: Page = { kind: 'Workspaces' }
 
 type Navigation = { client: WebRuntimeClient; onOpen: (page: Page) => void }
 
-function usePage(client: WebRuntimeClient, page: Page) {
-  const session = useMemo(() => remoteSession(client), [client])
-  const [content, setContent] = useState<Content>()
-  const [error, setError] = useState('')
-  const [revision, setRevision] = useState(0)
-  const [offset, setOffset] = useState(0)
-
-  useEffect(() => {
-    const controller = new AbortController()
-    void readPage(session, page, controller.signal)
-      .then((result) => {
-        if (!controller.signal.aborted) {
-          setContent(result)
-        }
-      })
-      .catch((err: unknown) => {
-        if (!controller.signal.aborted) {
-          setError(errorMessage(err))
-        }
-      })
-    return () => controller.abort()
-  }, [session, page, revision])
-
-  function refresh(): void {
-    setContent(undefined)
-    setOffset(0)
-    setError('')
-    setRevision((n) => n + 1)
-  }
-  const count = content?.rows.length ?? 0
-  const notices = (
-    <>
-      {error && (
-        <p role="alert" className="wrap-anywhere py-2 text-xs text-destructive">
-          {error}
-        </p>
-      )}
-      {!content && !error && (
-        <p role="status" className="py-2 text-xs text-muted-foreground">
-          Loading…
-        </p>
-      )}
-      {content?.truncated && (
-        <p className="py-2 text-xs text-muted-foreground">
-          Showing a partial result from this host.
-        </p>
-      )}
-      {content && !count && (
-        <p className="py-2 text-xs text-muted-foreground">No entries on this host.</p>
-      )}
-    </>
-  )
-  const pagination = count > rowsPerPage && (
-    <nav
-      aria-label={`${page.kind} pages`}
-      className="flex flex-wrap items-center gap-1 py-1 text-2xs text-muted-foreground"
-    >
-      <Button
-        size="xs"
-        variant="ghost"
-        disabled={!offset}
-        onClick={() => setOffset(offset - rowsPerPage)}
-      >
-        Previous
-      </Button>
-      <span className="tabular-nums">
-        {offset + 1}–{Math.min(offset + rowsPerPage, count)} of {count}
-      </span>
-      <Button
-        size="xs"
-        variant="ghost"
-        disabled={offset + rowsPerPage >= count}
-        onClick={() => setOffset(offset + rowsPerPage)}
-      >
-        Next
-      </Button>
-    </nav>
-  )
-  return {
-    content,
-    refresh,
-    setError,
-    notices,
-    pagination,
-    offset,
-    rows: content?.rows.slice(offset, offset + rowsPerPage)
-  }
-}
-
 type ListProps = Navigation & { botId?: string; workspaceId?: string; disabled: boolean }
 
 export function WorkspaceList(props: ListProps): React.JSX.Element {
+  const [filter, setFilter] = useState('')
   return (
     <nav
       aria-label="Remote sessions"
@@ -133,8 +44,18 @@ export function WorkspaceList(props: ListProps): React.JSX.Element {
         <SquareTerminal />
         All terminals
       </Button>
-      <SidebarSection {...props} page={bots} />
-      <SidebarSection {...props} page={workspaces} />
+      <div className="px-2 pt-2">
+        <Input
+          value={filter}
+          type="search"
+          className="h-7 text-xs"
+          aria-label="Filter bots and workspaces"
+          placeholder="Filter bots and workspaces"
+          onChange={(event) => setFilter(event.target.value)}
+        />
+      </div>
+      <SidebarSection {...props} page={bots} filter={filter} />
+      <SidebarSection {...props} page={workspaces} filter={filter} />
     </nav>
   )
 }
@@ -142,13 +63,14 @@ export function WorkspaceList(props: ListProps): React.JSX.Element {
 function SidebarSection({
   client,
   page,
+  filter,
   botId,
   workspaceId,
   disabled,
   onOpen
-}: ListProps & { page: Page }): React.JSX.Element {
+}: ListProps & { page: Page; filter: string }): React.JSX.Element {
   const [expanded, setExpanded] = useState(true)
-  const { refresh, notices, pagination, rows } = usePage(client, page)
+  const { refresh, notices, pagination, rows } = usePage(client, page, filter)
   const Icon = page.kind === 'Bots' ? Bot : Folder
   const selected = page.kind === 'Bots' ? botId : workspaceId
   return (
@@ -228,11 +150,27 @@ export function SessionView({
   sending: boolean
   setSending: (value: boolean) => void
 }): React.JSX.Element {
-  const { content, refresh, setError, notices, pagination, rows, offset } = usePage(client, page)
+  const {
+    content,
+    refresh,
+    setError,
+    notices,
+    pagination,
+    rows,
+    offset,
+    cursor,
+    goTo,
+    searchFor,
+    query,
+    following,
+    toggleFollow
+  } = usePage(client, page)
   const [draft, setDraft] = useState('')
   const chat = page.kind === 'Chat'
   const terminal = page.kind === 'Terminal'
   const settings = page.kind === 'Settings'
+  const workspace = 'workspaceId' in page && page.workspaceId
+  const searchable = !chat && !terminal && !settings && page.kind !== 'Task'
   const title =
     'title' in page && page.title
       ? page.title
@@ -245,6 +183,9 @@ export function SessionView({
   async function send(): Promise<void> {
     if (!content?.send || sending || !draft.trim()) {
       return
+    }
+    if (following) {
+      toggleFollow()
     }
     setSending(true)
     try {
@@ -262,8 +203,8 @@ export function SessionView({
     <>
       <div className="tab-group-canvas flex h-(--app-header-height) shrink-0 items-center gap-1 border-b border-sidebar-border px-2 text-xs">
         <h2 className="mr-auto min-w-0 truncate px-1.5 font-medium">{title}</h2>
-        {(page.kind === 'Chats' || page.kind === 'Tasks') &&
-          (['Chats', 'Tasks'] as const).map((kind) => (
+        {(page.kind === 'Chats' || page.kind === 'Tasks' || page.kind === 'Workers') &&
+          (['Chats', 'Tasks', 'Workers'] as const).map((kind) => (
             <Button
               key={kind}
               size="xs"
@@ -272,7 +213,9 @@ export function SessionView({
               aria-current={page.kind === kind ? 'page' : undefined}
               onClick={() => onOpen({ ...page, kind })}
             >
-              {kind === 'Chats' ? (
+              {kind === 'Workers' ? (
+                <Bot className="size-3.5" />
+              ) : kind === 'Chats' ? (
                 <MessageSquare className="size-3.5" />
               ) : (
                 <ListTodo className="size-3.5" />
@@ -280,11 +223,72 @@ export function SessionView({
               {kind}
             </Button>
           ))}
+        {workspace &&
+          (['Terminals', 'Sessions'] as const).map((kind) => (
+            <Button
+              key={kind}
+              size="xs"
+              variant="ghost"
+              className="h-pill aria-current:bg-(--tab-active)"
+              aria-current={page.kind === kind ? 'page' : undefined}
+              onClick={() => onOpen({ kind, workspaceId: workspace, title })}
+            >
+              {kind === 'Sessions' ? (
+                <MessageSquare className="size-3.5" />
+              ) : (
+                <SquareTerminal className="size-3.5" />
+              )}
+              {kind}
+            </Button>
+          ))}
+        {(terminal || chat) && !cursor && (
+          <Button
+            size="xs"
+            variant="ghost"
+            disabled={sending}
+            aria-pressed={following}
+            className="aria-pressed:bg-accent"
+            onClick={toggleFollow}
+          >
+            {following ? 'Stop auto-refresh' : 'Auto-refresh'}
+          </Button>
+        )}
         <Button variant="ghost" size="xs" disabled={sending} onClick={refresh}>
           <RefreshCw className="size-3.5" />
           Refresh
         </Button>
       </div>
+      {searchable && (
+        <div className="px-3 pt-3">
+          <Input
+            type="search"
+            className="h-8 text-xs"
+            aria-label={`Filter ${page.kind.toLowerCase()}`}
+            placeholder={`Filter ${page.kind.toLowerCase()}`}
+            value={query}
+            onChange={(event) => searchFor(event.target.value)}
+          />
+        </div>
+      )}
+      {(cursor || content?.older) && (
+        <div className="flex flex-wrap items-center gap-2 px-3 pt-2">
+          {content?.older && (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={sending}
+              onClick={() => goTo(content.older)}
+            >
+              {chat ? 'Older messages' : 'Older closed tasks'}
+            </Button>
+          )}
+          {cursor && (
+            <Button size="xs" variant="ghost" onClick={() => goTo()}>
+              {chat ? 'Latest messages' : 'Current tasks'}
+            </Button>
+          )}
+        </div>
+      )}
       {pagination && <div className="px-3">{pagination}</div>}
       <div
         key={offset}
@@ -316,6 +320,28 @@ export function SessionView({
                 </div>
               ))}
             </SettingsGroup>
+          ) : page.kind === 'Task' || page.kind === 'Workers' ? (
+            rows?.map((row) =>
+              row.open ? (
+                <Button
+                  key={row.id}
+                  variant="outline"
+                  size="sm"
+                  className="mt-3"
+                  onClick={() => row.open && onOpen(row.open)}
+                >
+                  <MessageSquare />
+                  {row.title}
+                </Button>
+              ) : (
+                <div key={row.id} className="select-text border-b py-3 wrap-anywhere last:border-0">
+                  <h3 className="text-[13px] font-medium">{row.title}</h3>
+                  <p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">
+                    {row.detail}
+                  </p>
+                </div>
+              )
+            )
           ) : terminal ? (
             <pre className="w-max min-w-full select-text font-mono text-xs">
               {rows?.[0]?.detail}
@@ -397,7 +423,9 @@ export function SessionView({
         content &&
         (chat || terminal) && (
           <p className="p-3 text-xs text-muted-foreground">
-            Read only. The host did not provide a writable session.
+            {cursor
+              ? 'Viewing earlier messages. Return to the latest messages to reply.'
+              : 'Read only. The host did not provide a writable session.'}
           </p>
         )
       )}

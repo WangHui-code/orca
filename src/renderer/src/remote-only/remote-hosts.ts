@@ -80,6 +80,21 @@ export class RemoteHosts {
     this.changed()
   }
 
+  rename(id: string, name: string): void {
+    const host = this.hosts.get(id)
+    const trimmed = name.trim()
+    if (!host || !trimmed || trimmed.length > 100) {
+      throw new Error('Choose a server name of up to 100 characters.')
+    }
+    this.hosts.set(id, { ...host, name: trimmed })
+    try {
+      this.persist()
+    } catch (error) {
+      this.hosts.set(id, host)
+      throw error
+    }
+  }
+
   async forget(id: string): Promise<void> {
     const host = this.hosts.get(id)
     if (!host) {
